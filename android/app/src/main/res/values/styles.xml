@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.RadioDeck" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#10181E</item>
+        <item name="android:colorAccent">#62D9B2</item>
+        <item name="android:statusBarColor">#10181E</item>
+        <item name="android:navigationBarColor">#10181E</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
