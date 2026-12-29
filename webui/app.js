@@ -335,6 +335,58 @@ function lamp(id, active, title) {
   $(id).setAttribute('aria-label', title + (offline ? ' · offline' : active ? ' · an' : ' · aus'));
 }
 
+let mailboxAlerts={mail:0,files:0}, mailboxPolling=false, callAlertKey='', callAlertIndex=0, callAlertUntil=0, currentCallAlert=null;
+async function refreshMailboxAlerts() {
+  if(mailboxPolling || !state) return;
+  if(!state.hardware.capabilities?.mailbox) {mailboxAlerts={mail:0,files:0};renderCallDisplay();return;}
+  mailboxPolling=true;
+  try {
+    const response=await fetch('/api/mailbox?alerts=1',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+    if(!response.ok) throw new Error();
+    const counts=await response.json();
+    mailboxAlerts={mail:Number(counts.mail)||0,files:Number(counts.files)||0};
+  }catch{mailboxAlerts={...mailboxAlerts,unavailable:true};}
+  finally{mailboxPolling=false;renderCallDisplay();}
+}
+function callAlerts() {
+  const alerts=[];
+  if(offline) return [{label:'STATUS',text:'OFFLINE',level:'critical'}];
+  if(state?.mode==='emergency') alerts.push({label:'ALERT',text:'NOTFUNK',level:'critical'});
+  if(state?.init_error?.startsWith('Warte')) alerts.push({label:'STATUS',text:'WAIT',level:'warning'});
+  else if(state?.init_error || state?.tnc_state==='stopped') alerts.push({label:'ALERT',text:'TNC ERR',level:'critical'});
+  const caps=state?.hardware?.capabilities||{}, values=state?.device_telemetry||{};
+  if(caps.external_power && values.external_power===false) alerts.push({label:'ALERT',text:'POWER',level:'critical'});
+  if(caps.battery && typeof values.battery_percent==='number' && values.battery_percent<15) alerts.push({label:'ALERT',text:'BAT LOW',level:'warning'});
+  if(caps.mailbox) {
+    if(mailboxAlerts.unavailable) alerts.push({label:'BBS',text:'BBS ERR',level:'warning',mailbox:true});
+    else {
+      if(mailboxAlerts.mail>0) alerts.push({label:'YOU HAVE',text:'MAIL '+mailboxAlerts.mail,level:'notice',mailbox:true});
+      if(mailboxAlerts.files>0) alerts.push({label:'NEW FILE',text:'FILE '+mailboxAlerts.files,level:'notice',mailbox:true});
+    }
+  }
+  return alerts;
+}
+function renderCallDisplay() {
+  if(!state)return;
+  const normal={label:'MYCALL',text:state.mycall||'—',level:'normal'};
+  const alerts=callAlerts(), slots=[normal,...alerts];
+  const key=JSON.stringify(slots), now=performance.now();
+  if(key!==callAlertKey){callAlertKey=key;callAlertIndex=alerts.length?1:0;callAlertUntil=now+3500;}
+  else if(now>=callAlertUntil){callAlertIndex=(callAlertIndex+1)%slots.length;callAlertUntil=now+3500;}
+  const entry=slots[callAlertIndex]||normal;
+  currentCallAlert=entry;
+  $('callLabel').textContent=entry.label;
+  $('displayCall').textContent=entry.text;
+  $('displayCall').classList.toggle('long',entry.text.length>7);
+  for(const level of ['critical','warning','notice']) $('callCell').classList.toggle(level,entry.level===level);
+  $('callDisplayButton').title=entry.mailbox?'Postfach öffnen':'Stationsstatus öffnen';
+  $('callDisplayButton').setAttribute('aria-label',entry.label+' '+entry.text+' · '+$('callDisplayButton').title);
+}
+$('callDisplayButton').onclick=()=>{
+  if(currentCallAlert?.mailbox){$('bbsPaneMail').click();$('bbsTab').click();}
+  else if(state)$('configDialog').showModal();
+};
+
 function display() {
   const sim = state.hardware.id === 'simulation';
   const dw = wolf();
@@ -345,8 +397,7 @@ function display() {
   $('model').replaceChildren(dw ? 'Dire ' : 'PK-232', part('em', dw ? 'Wolf' : 'MBX'));
   $('modelSub').textContent = dw ? 'Software TNC · KISS/TCP' : 'Multimode Data Controller';
   $('hostLamp').textContent = dw ? 'KISS' : 'HOST';
-  $('displayCall').textContent = state.mycall || '—';
-  $('displayCall').classList.toggle('long', state.mycall.length > 7);
+  renderCallDisplay();
   $('displayMode').textContent = dw ? 'KISS' : 'AX.25';
   $('linkTotal').textContent = !state.hardware.controls || !ready ? '—' : links;
   $('rxTotal').textContent = state.rx.toLocaleString('de-DE');
@@ -360,6 +411,7 @@ function display() {
 }
 
 function tick() {
+  renderCallDisplay();
   $('utc').textContent = utc(new Date());
   if (!state || offline) return;
   const elapsed = performance.now() - receivedAt;
@@ -409,7 +461,7 @@ function render(next) {
   offline = false;
   state = next;
   chartSecond = null;
-  if (changed) channelChanged();
+  if (changed) {channelChanged();refreshMailboxAlerts();}
   updatePanel();
   tick();
   terminal();
@@ -672,6 +724,7 @@ refresh();
 subscribe();
 
 setInterval(tick, 200);
+setInterval(refreshMailboxAlerts,5000);
 setInterval(() => {
   if (!socketReady || performance.now() - receivedAt > 12000) refresh();
 }, 10000);

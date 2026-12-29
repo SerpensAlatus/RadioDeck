@@ -95,3 +95,26 @@ func TestAdminBoardsAndMessages(t *testing.T) {
  post(fmt.Sprintf(`{"action":"delete-post","id":%q}`,posts[0].ID))
  post(fmt.Sprintf(`{"action":"delete-item","id":%q}`,items[0].ID))
 }
+
+func TestLongBulletinAndUnreadHTTP(t *testing.T) {
+ store,err:=bbs.Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ h:=mailboxHandler(store,func()string{return "TEST"})
+ request:=func(method,path,body string)*httptest.ResponseRecorder {
+  t.Helper()
+  r:=httptest.NewRequest(method,"http://127.0.0.1/api/mailbox?"+path,strings.NewReader(body))
+  r.RemoteAddr="127.0.0.1:1234"
+  r.Header.Set("Content-Type","application/json")
+  w:=httptest.NewRecorder()
+  h.ServeHTTP(w,r)
+  return w
+ }
+ body,_:=json.Marshal(map[string]string{"action":"post","board":"ALL","subject":"Long","text":strings.Repeat("a",4096)})
+ if w:=request("POST","admin=1",string(body));w.Code!=204 {t.Fatal(w.Code,w.Body.String())}
+ if err:=store.SaveMessage("TEST-1","TEST","Hello","Incoming");err!=nil {t.Fatal(err)}
+ items,_:=store.List()
+ check:=func(want int){t.Helper();w:=request("GET","alerts=1","");var v map[string]int;if w.Code!=200 || json.Unmarshal(w.Body.Bytes(),&v)!=nil || v["mail"]!=want {t.Fatal(w.Code,w.Body.String())}}
+ check(1)
+ if w:=request("POST","admin=1",fmt.Sprintf("{\"action\":\"seen\",\"id\":%q}",items[0].ID));w.Code!=204{t.Fatal(w.Code,w.Body.String())}
+ check(0)
+}

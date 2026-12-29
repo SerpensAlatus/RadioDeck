@@ -58,7 +58,7 @@
           <div class="instrument">
             <div class="bezel">
               <div class="lcd">
-                <div><small>MYCALL</small><strong id="displayCall">—</strong></div>
+                <div id="callCell"><button id="callDisplayButton" type="button" title="Stationsstatus öffnen"><small id="callLabel">MYCALL</small><strong id="displayCall">—</strong></button></div>
                 <div><small id="portName">MODE</small><strong id="displayMode">—</strong></div>
                 <div><small>CH</small><strong id="displayChannel">00</strong></div>
               </div>
@@ -258,8 +258,8 @@
           <form class="bbs-form" id="bbsPostForm" hidden>
             <label>Board<input id="bbsPostBoard" maxlength="16" placeholder="GENERAL" required></label>
             <label>Betreff<input id="bbsPostSubject" maxlength="60" required></label>
-            <label>Öffentlicher Beitrag<textarea id="bbsPostText" maxlength="200" rows="4" required></textarea></label>
-            <small>Neue Board-Namen werden mit ihrem ersten Bulletin angelegt. Alle Funkstationen können veröffentlichte Beiträge lesen.</small>
+            <label>Öffentlicher Beitrag<textarea id="bbsPostText" maxlength="4096" rows="8" required></textarea></label>
+            <small>Bis zu 4096 Zeichen (ASCII, deutsche Umlaute werden umgeschrieben). Über Funk mit BREAD ID und optionaler Seitennummer lesbar.</small>
             <div class="row"><button class="bbs-primary">Veröffentlichen</button><button type="button" id="bbsCancelPost">Abbrechen</button></div>
           </form>
           <div id="bbsAdminPosts" class="bbs-records"></div>

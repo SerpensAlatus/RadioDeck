@@ -3,6 +3,7 @@ package bbs
 import (
  "crypto/sha256"
  "fmt"
+ "strings"
  "testing"
 )
 func TestMailboxAndUpload(t *testing.T) {
@@ -115,4 +116,40 @@ func TestDirectFileOutsideBBS(t *testing.T) {
  if _,ok:=peer.Handle("FILE OK END saved");ok {t.Fatal("reply loop")}
  items,err:=store.List()
  if err!=nil || len(items)!=1 || items[0].Name!="test.png" {t.Fatal(items,err)}
+}
+
+func TestLongBulletinPages(t *testing.T) {
+ store,err:=Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ body:=strings.Repeat("1234567890",400)
+ if err:=store.SavePost(Post{Board:"ALL",Subject:"Fuer neue Benutzer",Text:body});err!=nil {t.Fatal(err)}
+ posts,_:=store.Posts()
+ peer:=NewSession(store,"TEST-1")
+ var complete strings.Builder
+ for i:=1;i<=22;i++ {
+  answer,ok:=peer.Handle(fmt.Sprintf("BBS BREAD %s %d",posts[0].ID,i))
+  prefix:=fmt.Sprintf("BBS OK BREAD %d/22 ",i)
+  if !ok || !strings.HasPrefix(answer,prefix) || len(answer)>240 {t.Fatal(answer)}
+  complete.WriteString(strings.TrimPrefix(answer,prefix))
+ }
+ if complete.String()!=body {t.Fatal("paging lost content")}
+ if answer,_:=peer.Handle("BBS BREAD "+posts[0].ID+" 23");answer!="BBS ERR page out of range" {t.Fatal(answer)}
+ if err:=store.SavePost(Post{Board:"ALL",Subject:"Grüße",Text:"Willkommen!\nFür alle."});err!=nil {t.Fatal(err)}
+ if err:=store.SavePost(Post{Board:"ALL",Subject:"Too long",Text:strings.Repeat("x",MaxPostBytes+1)});err==nil{t.Fatal("oversized post accepted")}
+}
+
+func TestUnreadPersists(t *testing.T) {
+ dir:=t.TempDir()
+ store,err:=Open(dir)
+ if err!=nil {t.Fatal(err)}
+ if err:=store.SaveMessage("TEST-1","TEST","Hello","From RF");err!=nil {t.Fatal(err)}
+ if err:=store.SaveOutgoingMessage("TEST","TEST-2","Reply","From sysop");err!=nil {t.Fatal(err)}
+ if err:=store.save(Item{From:"TEST-1",Name:"a.txt",Size:1},[]byte("a"));err!=nil {t.Fatal(err)}
+ check:=func(s *Store,wantMail,wantFiles int){t.Helper();m,f,e:=s.Unread("TEST");if e!=nil || m!=wantMail || f!=wantFiles {t.Fatal(m,f,e)}}
+ check(store,1,1)
+ items,_:=store.List()
+ for _,item:=range items {if item.From=="TEST-1" && item.Name=="" {if e:=store.MarkSeen(item.ID);e!=nil{t.Fatal(e)}}}
+ reopened,err:=Open(dir)
+ if err!=nil {t.Fatal(err)}
+ check(reopened,0,1)
 }

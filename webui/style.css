@@ -385,3 +385,12 @@ dialog button+button{margin-top:6px}
 .bbs-empty{padding:20px 0;color:#9eb9a6}
 #terminal{color:#a0e9b5;background:repeating-linear-gradient(0deg,#00000008 0 1px,transparent 1px 4px),#0b1510;font-family:var(--mono)}
 @media(max-width:680px){.bbs-layout{grid-template-columns:1fr}.bbs-nav{flex-direction:row;flex-wrap:wrap}.bbs-nav small{display:none}.bbs-metrics{grid-template-columns:1fr 1fr}.bbs-record{flex-direction:column}.bbs-record-actions{justify-content:flex-start}.bbs-head h2{font-size:23px}}
+
+/* LCD annunciator: same instrument, different alarm colors. */
+#callDisplayButton{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;min-width:0;width:100%;padding:0;border:0;box-shadow:none;background:transparent;color:inherit;text-align:left;border-radius:2px;min-height:0}
+#callDisplayButton:focus-visible{outline:2px solid currentColor;outline-offset:4px}
+#callCell.notice{color:#8cf2b6}
+#callCell.warning{color:#ffe187}
+#callCell.critical{color:#ff8574}
+#callCell strong{text-shadow:0 0 8px currentColor}
+.bbs-record-main p{white-space:pre-wrap;overflow-wrap:anywhere}

@@ -98,6 +98,16 @@ func mailboxHandler(store *bbs.Store, stationCall ...func() string) http.Handler
   w.Header().Set("Cache-Control","no-store")
   w.Header().Set("X-Content-Type-Options","nosniff")
   if store==nil {http.Error(w,"mailbox disabled",404);return}
+  if r.URL.Query().Get("alerts")=="1" {
+   if r.Method!="GET" {http.Error(w,"method",405);return}
+   local:=""
+   if len(stationCall)>0 {local=stationCall[0]()}
+   mail,files,err:=store.Unread(local)
+   if err!=nil {http.Error(w,"mailbox unavailable",500);return}
+   w.Header().Set("Content-Type","application/json")
+   json.NewEncoder(w).Encode(map[string]int{"mail":mail,"files":files})
+   return
+  }
   if r.URL.Query().Get("admin")=="1" {
    if r.Method=="GET" {
     items,err:=store.List()
@@ -121,18 +131,19 @@ func mailboxHandler(store *bbs.Store, stationCall ...func() string) http.Handler
     Subject string `json:"subject"`
     Text string `json:"text"`
    }
-   if !readAction(w,r,&v) {return}
+   if !readActionLimit(w,r,&v,32768) {return}
    var err error
    switch v.Action {
    case "post":
     err=store.SavePost(bbs.Post{ID:v.ID,Board:v.Board,Subject:v.Subject,Text:v.Text})
    case "delete-post": err=store.DeletePost(v.ID)
    case "delete-item": err=store.DeleteItem(v.ID)
+   case "seen": err=store.MarkSeen(v.ID)
    case "info": err=store.PublishInfo(v.Text)
    case "news": err=store.Publish(v.Text)
    case "message":
     if len(stationCall)==0 {http.Error(w,"station callsign unavailable",400);return}
-    err=store.SaveMessage(stationCall[0](),v.To,v.Subject,v.Text)
+    err=store.SaveOutgoingMessage(stationCall[0](),v.To,v.Subject,v.Text)
    default: http.Error(w,"unknown mailbox action",400);return
    }
    if err!=nil {http.Error(w,err.Error(),400);return}

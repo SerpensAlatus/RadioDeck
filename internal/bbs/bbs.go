@@ -31,6 +31,7 @@ type Item struct {
  Text string `json:"text,omitempty"`
  Size int `json:"size,omitempty"`
  Time time.Time `json:"time"`
+ Seen bool `json:"seen,omitempty"`
 }
 
 type Store struct {
@@ -173,7 +174,7 @@ func (s *Session) Handle(raw string) (string,bool) {
  for _,r := range line { if r<32 || r>126 { return "BBS ERR ASCII commands only",true } }
  args := strings.Fields(line)
  if len(args)==1 || (len(args)==2 && args[1]=="HELP") {
-  return "BBS RadioDeck: HELP | INFO | PING | NEWS | MAIL [call] | LIST [n] | READ <id> | BOARDS [n] | BOARD <name> [n] | BREAD <id> | PUT <name> <size> <sha256> | DATA <offset> <hex> | END | ABORT | QUIT",true
+  return "BBS RadioDeck: HELP | INFO | PING | NEWS | MAIL [call] | LIST [n] | READ <id> | BOARDS [n] | BOARD <name> [n] | BREAD <id> [page] | PUT <name> <size> <sha256> | DATA <offset> <hex> | END | ABORT | QUIT",true
  }
  if len(args)<2 {return "BBS ERR empty command",true}
  switch args[1] {
@@ -237,8 +238,10 @@ func (s *Session) Handle(raw string) (string,bool) {
   posts,err:=s.store.Posts()
   if err!=nil {return "BBS ERR boards unavailable",true}
   if args[1]=="BREAD" {
-   if len(args)!=3 {return "BBS ERR use BREAD <id>",true}
-   for _,post:=range posts {if post.ID==args[2] {return "BBS OK BREAD "+post.Text,true}}
+   if len(args)<3 || len(args)>4 {return "BBS ERR use BREAD <id> [page]",true}
+   page:=1
+   if len(args)==4 {page,err=strconv.Atoi(args[3]);if err!=nil || page<1 {return "BBS ERR invalid page",true}}
+   for _,post:=range posts {if post.ID==args[2] {return postPage(post.Text,page),true}}
    return "BBS ERR post not found",true
   }
   index:=1
@@ -264,6 +267,22 @@ func (s *Session) Handle(raw string) (string,bool) {
  return "BBS ERR unknown command; BBS HELP",true
 }
 
+
+// Keep each reply within the 240-byte host-frame limit. Short legacy replies
+// retain their exact format; longer posts can be fetched a page at a time.
+func postPage(text string,page int) string {
+ text=strings.ReplaceAll(text,"\n"," ")
+ const width=190
+ if len(text)<=200 {
+  if page!=1 {return "BBS ERR page out of range"}
+  return "BBS OK BREAD "+text
+ }
+ total:=(len(text)+width-1)/width
+ if page<1 || page>total {return "BBS ERR page out of range"}
+ start:=(page-1)*width
+ end:=min(start+width,len(text))
+ return fmt.Sprintf("BBS OK BREAD %d/%d %s",page,total,text[start:end])
+}
 
 // compose is the per-link, in-memory mail editor. Only /EX commits a message.
 func (s *Session) compose(line string) string {

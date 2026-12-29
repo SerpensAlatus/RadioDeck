@@ -41,7 +41,7 @@
       if(!r.ok)throw new Error(await r.text());
       await load(false);
       if(!data)return false;
-      el('bbsAdminStatus').textContent='Änderung gespeichert.';return true;
+      el('bbsAdminStatus').textContent='Änderung gespeichert.';if(typeof refreshMailboxAlerts==='function')refreshMailboxAlerts();return true;
     }catch(e){el('bbsAdminStatus').textContent=e.message;return false;}
     finally{pending=false;}
   }
@@ -66,6 +66,7 @@
         const a=make('a','Datei herunterladen · '+item.size+' B');a.href='/api/mailbox?file='+encodeURIComponent(item.id);a.download=item.name;main.append(a);
       }else main.append(make('p',item.text||''));
       const actions=make('div','','bbs-record-actions');
+      if(!item.seen) actions.append(button('Gelesen',async()=>{if(await save({action:'seen',id:item.id})) { if(typeof refreshMailboxAlerts==='function')refreshMailboxAlerts(); }}));
       if(!item.name)actions.append(button('Antworten',()=>openMail(item.from,'Re: '+(item.subject||'Nachricht'))));
       actions.append(button('Löschen',async()=>{if(confirm('Eintrag endgültig löschen?'))await save({action:'delete-item',id:item.id});},'bbs-danger'));
       record.append(main,actions);return record;

@@ -11,6 +11,7 @@ import (
  "time"
 )
 
+const MaxPostBytes = 4096
 var boardRE=regexp.MustCompile(`^[A-Z0-9][A-Z0-9_-]{0,15}$`)
 type Post struct {
  ID string `json:"id"`
@@ -26,11 +27,47 @@ func printable(s string,max int) bool {
  return true
 }
 func (s *Store) SaveMessage(from,to,subject,text string) error {
+ return s.saveMessage(from,to,subject,text,false)
+}
+func (s *Store) SaveOutgoingMessage(from,to,subject,text string) error {
+ return s.saveMessage(from,to,subject,text,true)
+}
+func (s *Store) saveMessage(from,to,subject,text string, seen bool) error {
  from,to=strings.ToUpper(strings.TrimSpace(from)),strings.ToUpper(strings.TrimSpace(to))
  subject,text=strings.TrimSpace(subject),strings.TrimSpace(text)
  if !callRE.MatchString(from) || !callRE.MatchString(to) {return fmt.Errorf("invalid callsign")}
  if !printable(subject,60) || !printable(text,200) {return fmt.Errorf("subject 1-60 and text 1-200 printable ASCII characters")}
- return s.save(Item{From:from,To:to,Subject:subject,Text:text},nil)
+ return s.save(Item{From:from,To:to,Subject:subject,Text:text,Seen:seen},nil)
+}
+// Unread is a station-wide count; RF mail for any recipient is visible to sysop.
+func (s *Store) Unread(local string) (mail, files int, err error) {
+ items,err:=s.List()
+ if err!=nil {return 0,0,err}
+ for _,item:=range items {
+  if item.Seen || strings.EqualFold(item.From,local) {continue}
+  if item.Name!="" {files++} else {mail++}
+ }
+ return mail,files,nil
+}
+func (s *Store) MarkSeen(id string) error {
+ s.mu.Lock();defer s.mu.Unlock()
+ items,err:=s.list()
+ if err!=nil {return err}
+ for _,item:=range items {
+  if item.ID!=id || !nameRE.MatchString(id) || !strings.HasPrefix(id,"item-") {continue}
+  if item.Seen {return nil}
+  item.Seen=true
+  data,err:=json.Marshal(item)
+  if err!=nil {return err}
+  f,err:=os.CreateTemp(s.dir,"seen-")
+  if err!=nil {return err}
+  defer os.Remove(f.Name())
+  _,err=f.Write(data)
+  if closeErr:=f.Close();err==nil {err=closeErr}
+  if err!=nil {return err}
+  return os.Rename(f.Name(),filepath.Join(s.dir,id+".json"))
+ }
+ return os.ErrNotExist
 }
 func (s *Store) DeleteItem(id string) error {
  s.mu.Lock();defer s.mu.Unlock()
@@ -70,8 +107,10 @@ func (s *Store) writePosts(posts []Post) error {
 }
 func (s *Store) SavePost(post Post) error {
  post.Board=strings.ToUpper(strings.TrimSpace(post.Board))
- post.Subject,post.Text=strings.TrimSpace(post.Subject),strings.TrimSpace(post.Text)
- if !boardRE.MatchString(post.Board) || !printable(post.Subject,60) || !printable(post.Text,200) {return fmt.Errorf("board 1-16 A-Z/0-9/_/-, subject 1-60, text 1-200 printable ASCII")}
+ // Preserve paragraphs locally, with radio-compatible German transliteration.
+ ascii:=strings.NewReplacer("ä","ae","ö","oe","ü","ue","Ä","Ae","Ö","Oe","Ü","Ue","ß","ss","\r\n","\n","\r","\n")
+ post.Subject,post.Text=strings.TrimSpace(ascii.Replace(post.Subject)),strings.TrimSpace(ascii.Replace(post.Text))
+ if !boardRE.MatchString(post.Board) || !printable(post.Subject,60) || !printable(strings.ReplaceAll(post.Text,"\n"," "),MaxPostBytes) {return fmt.Errorf("board 1-16 A-Z/0-9/_/-, subject 1-60, text 1-%d printable ASCII or German umlauts",MaxPostBytes)}
  s.mu.Lock();defer s.mu.Unlock()
  posts,err:=s.posts()
  if err!=nil {return err}

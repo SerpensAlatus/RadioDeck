@@ -53,7 +53,7 @@ frame, until `QUIT` returns the connection to normal chat:
 | READ id | Read the addressed message by ID |
 | BOARDS [number] | List public board names |
 | BOARD name [number] | List posts on a board |
-| BREAD id | Read a public post |
+| BREAD id [page] | Read a public post; long posts are returned in numbered pages |
 | QUIT | Leave BBS mode (the AX.25 link stays connected) |
 
 The browser's local mailbox panel lets the station operator publish a short
@@ -72,7 +72,7 @@ The last post's removal removes that board from the public index.
 
 NEWS appears immediately when a connected peer opens the BBS using BBS;
 HELP shows the menu. It does not automatically transmit at AX.25 connect.
-INFO, NEWS and each post body currently support 200 printable ASCII
+INFO and NEWS currently support 200 printable ASCII
 characters; subjects are limited to 60. The station operator should not
 publish personal or sensitive information. There is no automatic forwarding
 and no authentication of callsign ownership.
@@ -87,3 +87,5 @@ must enable the file/mailbox service with `-bbs-dir`. Replies are
 a file. The 16 KiB limit still applies and no automatic image preview is
 provided. Stored direct files are available to the receiver in the SYSOP
 console. This is not a YAPP implementation.
+
+Public posts support up to 4096 ASCII bytes, with German umlauts transliterated. Long posts use numbered BREAD pages (each reply fits a frame). The LCD alternates MYCALL with unread mail, files and station alarms. The sysop can mark individual entries as read; read state persists on disk. Weather alerts are not connected yet.

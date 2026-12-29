@@ -82,6 +82,15 @@ test('direct terminal waits for ARM, selects the incoming channel and checks the
   ch.peer = 'OTHER-1';
   await refresh();
   assert($('sendButton').disabled);
+  state.hardware.capabilities.mailbox=true;
+  await refresh();
+  vm.runInContext('mailboxAlerts={mail:2,files:1};renderCallDisplay()',ctx);
+  assert.equal($('callLabel').textContent,'YOU HAVE');
+  assert.equal($('displayCall').textContent,'MAIL 2');
+  vm.runInContext('callAlertUntil=0;renderCallDisplay()',ctx);
+  assert.equal($('displayCall').textContent,'FILE 1');
+  vm.runInContext('callAlertUntil=0;renderCallDisplay()',ctx);
+  assert.equal($('displayCall').textContent,'TEST');
   await $('tncRx').click();
   assert.equal(requests[2].action,'disarm');
 });

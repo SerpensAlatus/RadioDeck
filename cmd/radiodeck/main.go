@@ -96,6 +96,9 @@ func handler(c *station.Station, nodes *network.Manager, stores ...*bbs.Store) h
 	return mux
 }
 func readAction(w http.ResponseWriter, r *http.Request, v any) bool {
+ return readActionLimit(w,r,v,4096)
+}
+func readActionLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
 		http.Error(w, "application/json required", 415)
 		return false
@@ -107,7 +110,7 @@ func readAction(w http.ResponseWriter, r *http.Request, v any) bool {
 			return false
 		}
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(v); err != nil || decoder.Decode(new(any)) != io.EOF {
