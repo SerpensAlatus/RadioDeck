@@ -92,12 +92,12 @@ func TestBoardsAndAddressedMail(t *testing.T) {
  posts,err:=store.Posts()
  if err!=nil || len(posts)!=1 {t.Fatal(posts,err)}
  peer:=NewSession(store,"TEST-3")
- if got,_:=peer.Handle("BBS BOARDS");got!="BBS OK BOARDS 1/1 GENERAL" {t.Fatal(got)}
+ if got,_:=peer.Handle("BBS BOARDS");got!="BBS OK BOARDS 1/1: 1 GENERAL | BOARD <number/name>" {t.Fatal(got)}
  if got,_:=peer.Handle("BBS BREAD "+posts[0].ID);got!="BBS OK BREAD Club evening" {t.Fatal(got)}
  if err:=store.PublishInfo("Test station");err!=nil {t.Fatal(err)}
  if got,_:=peer.Handle("BBS INFO");got!="BBS OK INFO Test station" {t.Fatal(got)}
  if err:=store.DeletePost(posts[0].ID);err!=nil {t.Fatal(err)}
- if got,_:=peer.Handle("BBS BOARDS");got!="BBS OK BOARDS 1/1 GENERAL" {t.Fatal(got)}
+ if got,_:=peer.Handle("BBS BOARDS");got!="BBS OK BOARDS 1/1: 1 GENERAL | BOARD <number/name>" {t.Fatal(got)}
  if err:=store.DeleteItem(id);err!=nil {t.Fatal(err)}
  if records,_:=store.List();len(records)!=0 {t.Fatal(records)}
 }
@@ -173,8 +173,8 @@ func TestIndependentBoardsAndMigration(t *testing.T) {
  if err:=s.DeleteBoard("ALL");err==nil {t.Fatal("nonempty board deleted")}
  if err:=s.DeletePost(posts[1].ID);err!=nil {t.Fatal(err)}
  peer:=NewSession(s,"TEST-1")
- if r,_:=peer.Handle("BBS BOARD ALL");r!="BBS OK BOARD no articles" {t.Fatal(r)}
- if r,_:=peer.Handle("BBS BOARDS 3");r!="BBS OK BOARDS 3/3 XYZ" {t.Fatal(r)}
+ if r,_:=peer.Handle("BBS BOARD ALL");r!="BBS OK BOARD ALL is empty | BOARDS for other boards" {t.Fatal(r)}
+ if r,_:=peer.Handle("BBS BOARDS");r!="BBS OK BOARDS 1/1: 1 ALL | 2 OLD | 3 XYZ | BOARD <number/name>" {t.Fatal(r)}
  if err:=s.DeleteBoard("ALL");err!=nil {t.Fatal(err)}
  names,posts,err=s.BoardSnapshot()
  if err!=nil || strings.Join(names,",")!="OLD,XYZ" || len(posts)!=1 {t.Fatal(names,posts,err)}
@@ -189,7 +189,7 @@ func TestLongPrivateMessagePaging(t *testing.T) {
  items,_:=store.List()
  id:=items[0].ID
  peer:=NewSession(store,"TEST-2")
- if r,_:=peer.Handle("BBS LIST");!strings.HasSuffix(r,subject)||len(r)>240{t.Fatal(r)}
+ if r,_:=peer.Handle("BBS LIST");!strings.Contains(r,subject)||len(r)>240{t.Fatal(r)}
  var got strings.Builder
  for i:=1;i<=22;i++ {
   answer,_:=peer.Handle(fmt.Sprintf("BBS READ %s %d",id,i))
@@ -202,4 +202,30 @@ func TestLongPrivateMessagePaging(t *testing.T) {
  if err:=store.SaveMessage("TEST","TEST-2","Grüße – Test","Hallo,\nfür dich.");err!=nil{t.Fatal(err)}
  if err:=store.SaveMessage("TEST","TEST-2",strings.Repeat("x",101),"Test");err==nil{t.Fatal("oversized subject")}
  if err:=store.SaveMessage("TEST","TEST-2","Test",strings.Repeat("x",4097));err==nil{t.Fatal("oversized body")}
+}
+
+func TestIncomingWelcomeAndGuidedNavigation(t *testing.T) {
+ store,err:=Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ if err:=store.Publish(strings.Repeat("X",200));err!=nil {t.Fatal(err)}
+ for _,name:=range []string{"ALL","TECH","XYZ"} {if err:=store.CreateBoard(name);err!=nil {t.Fatal(err)}}
+ body:=strings.Repeat("A",200)+"Last page."
+ if err:=store.SavePost(Post{Board:"ALL",Subject:"Welcome",Text:body});err!=nil {t.Fatal(err)}
+ if err:=store.SaveMessage("TEST","TEST-2","Personal","Hello from mail");err!=nil {t.Fatal(err)}
+ peer:=NewSession(store,"TEST-2")
+ welcome:=peer.Welcome("TEST")
+ if len(welcome)!=2 || !strings.Contains(welcome[0],"WELCOME TEST-2") || !strings.Contains(welcome[1],strings.Repeat("X",200)) {t.Fatal(welcome)}
+ for _,frame:=range welcome {if len(frame)>240 {t.Fatal("oversized welcome",frame)}}
+ check:=func(cmd,contains string){t.Helper();r,ok:=peer.Handle(cmd);if !ok || !strings.Contains(r,contains) || len(r)>240 {t.Fatal(cmd,r,ok)}}
+ check("help","BOARD <name/number>")
+ check("boards","1 ALL | 2 TECH | 3 XYZ")
+ check("list all","BOARD ALL 1/1 SUBJECT Welcome | READ 1")
+ check("read 1","BBS OK BREAD 1/2 ")
+ check("more","BBS OK BREAD 2/2 AAAAAAAAAALast page.")
+ check("n","END of text")
+ check("board 2","BOARD TECH is empty")
+ check("inbox","READ 1")
+ check("read 1","BBS OK READ Hello from mail")
+ check("quit","back to chat")
+ if _,ok:=peer.Handle("hello");ok {t.Fatal("ordinary chat consumed")}
 }

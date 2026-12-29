@@ -49,20 +49,43 @@ func (w *mailboxWorker) event(e nativeax25.Event) {
   w.last[e.Channel]=c
   w.epoch[e.Channel].Add(1)
  } else if e.Kind=="link" || e.Kind=="connecting" {
+  // Recheck the next confirmed CO status even if the snapshot is unchanged.
+  w.last[e.Channel]=core.Channel{}
   w.epoch[e.Channel].Add(1)
  } else if e.Kind=="offline" || (e.Kind=="tnc_mode" && e.Text!="tx") {
-  for i:=range w.epoch {w.epoch[i].Add(1)}
+  for i:=range w.epoch {w.epoch[i].Add(1);w.last[i]=core.Channel{}}
  }
  select {
  case w.queue<-mailboxEvent{event:e,channel:c,epoch:w.epoch[e.Channel].Load()}:
  default: w.cancel(); log.Print("mailbox event queue overflow; disabled until session restart")
  }
 }
-func (w *mailboxWorker) run(radio *nativeax25.Session) {
+type mailboxRadio interface {
+ Action(context.Context,int,string,string) error
+}
+func (w *mailboxWorker) run(radio mailboxRadio) {
  defer close(w.done)
  defer w.cancel()
  var sessions [10]*bbs.Session
  var peers [10]string
+ // Never greet based on a raw link message: require a fresh confirmed
+ // channel status, inbound direction and the existing explicit TX permission.
+ valid:=func(v mailboxEvent) bool {
+  e,c:=v.event,v.channel
+  if !c.Connected || c.Peer=="" || v.epoch!=w.epoch[e.Channel].Load() {return false}
+  current:=w.core.Snapshot()
+  actual:=current.Channels[e.Channel]
+  return current.TNCMode=="tx" && current.XMITOK=="ON" && actual.Connected && strings.EqualFold(actual.Peer,c.Peer)
+ }
+ send:=func(v mailboxEvent,reply string) bool {
+  if !valid(v) {return false}
+  ctx,cancel:=context.WithTimeout(w.ctx,12*time.Second)
+  defer cancel()
+  if err:=radio.Action(ctx,v.event.Channel,"bbs-send",strings.ToUpper(v.channel.Peer)+"\n"+reply);err!=nil {
+   log.Printf("mailbox reply failed: %v",err);return false
+  }
+  return true
+ }
  for {
   select {
   case <-w.ctx.Done():return
@@ -72,20 +95,24 @@ func (w *mailboxWorker) run(radio *nativeax25.Session) {
    if e.Kind=="offline" || (e.Kind=="tnc_mode" && e.Text!="tx") {
     sessions=[10]*bbs.Session{}; peers=[10]string{}; continue
    }
-   if e.Kind=="link" || e.Kind=="connecting" || !c.Connected || peers[e.Channel]!=c.Peer {
+   if e.Kind=="connecting" || (e.Kind=="link" && strings.Contains(strings.ToUpper(e.Text),"DISCONNECTED")) || !c.Connected || peers[e.Channel]!=c.Peer {
     sessions[e.Channel]=nil
     peers[e.Channel]=c.Peer
    }
-   if e.Kind!="rx" || !c.Connected || c.Peer=="" || v.epoch!=w.epoch[e.Channel].Load() {continue}
-   current:=w.core.Snapshot()
-   if current.TNCMode!="tx" || current.XMITOK!="ON" || !current.Channels[e.Channel].Connected || current.Channels[e.Channel].Peer!=c.Peer {continue}
+   if !valid(v) {continue}
+   if e.Kind=="status" && c.Direction=="inbound" && sessions[e.Channel]==nil {
+    session:=bbs.NewSession(w.store,c.Peer)
+    sessions[e.Channel]=session
+    local:=w.core.Snapshot().MYCALL
+    for _,reply:=range session.Welcome(local) {
+     if !send(v,reply) {break}
+    }
+    continue
+   }
+   if e.Kind!="rx" {continue}
    if sessions[e.Channel]==nil {sessions[e.Channel]=bbs.NewSession(w.store,c.Peer)}
    reply,ok:=sessions[e.Channel].Handle(e.Text)
-   if !ok {continue}
-   ctx,cancel:=context.WithTimeout(w.ctx,12*time.Second)
-   err:=radio.Action(ctx,e.Channel,"bbs-send",strings.ToUpper(c.Peer)+"\n"+reply)
-   cancel()
-   if err!=nil {log.Printf("mailbox reply failed: %v",err)}
+   if ok {send(v,reply)}
   }
  }
 }

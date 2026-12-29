@@ -136,36 +136,84 @@ type upload struct {
 type mailDraft struct {
  to,subject,body string
 }
-type Session struct { store *Store; peer string; pending *upload; interactive bool; draft *mailDraft; direct *upload }
+type Session struct { store *Store; peer string; pending *upload; interactive bool; draft *mailDraft; direct *upload; board string; readingID string; readingPublic bool; readingPage int }
 func NewSession(s *Store, peer string) *Session {
  return &Session{store:s,peer:strings.ToUpper(peer)}
+}
+
+// Welcome is invoked once for a confirmed inbound AX.25 connection.
+// Every frame is independently bounded, including a full configured NEWS.
+func (s *Session) Welcome(local string) []string {
+ if !callRE.MatchString(s.peer) {return nil}
+ s.interactive=true
+ s.board=""
+ s.readingID=""
+ result:=[]string{fmt.Sprintf("BBS OK WELCOME %s to RadioDeck %s! Type BOARDS, then BOARD 1, then READ 1. INBOX: personal mail | MAIL <call>: write | HELP: menu | QUIT: chat",s.peer,local)}
+ if news,err:=s.store.Bulletin();err==nil && news!="" {result=append(result,"BBS OK NEWS "+news)}
+ return result
+}
+const mainMenu = "BBS OK MENU: BOARDS | BOARD <name/number> | LIST [n] | READ <n> | MORE | INBOX | MAIL <call> | NEWS | INFO | HELP FILE | QUIT"
+func indexNumber(value string) (int,bool) {n,e:=strconv.Atoi(value);return n,e==nil&&n>0}
+func boardPosts(posts []Post,name string) []Post {
+ result:=[]Post{}
+ for _,p:=range posts {if p.Board==name {result=append(result,p)}}
+ return result
+}
+func (s *Session) personalItems() ([]Item,error) {
+ items,err:=s.store.List()
+ if err!=nil {return nil,err}
+ result:=[]Item{}
+ for _,item:=range items {if item.To==s.peer && item.Name=="" {result=append(result,item)}}
+ return result,nil
+}
+func (s *Session) readRecord(public bool,id string,page int) string {
+ if public {
+  posts,err:=s.store.Posts()
+  if err!=nil {return "BBS ERR boards unavailable"}
+  for _,p:=range posts {if p.ID==id {
+   reply:=postPage(p.Text,page)
+   if strings.HasPrefix(reply,"BBS OK ") {s.readingID=id;s.readingPublic=true;s.readingPage=page}
+   return reply
+  }}
+  return "BBS ERR post not found"
+ }
+ items,err:=s.personalItems()
+ if err!=nil {return "BBS ERR mailbox unavailable"}
+ for _,item:=range items {if item.ID==id {
+  reply:=textPage("READ",item.Text,page)
+  if strings.HasPrefix(reply,"BBS OK ") {s.readingID=id;s.readingPublic=false;s.readingPage=page}
+  return reply
+ }}
+ return "BBS ERR message not found"
 }
 
 // Handle accepts exactly one printable command per AX.25 information frame.
 // Unrelated chat is ignored. Every reply fits within a normal packet payload.
 func (s *Session) Handle(raw string) (string,bool) {
  line := strings.TrimSpace(raw)
- if strings.HasPrefix(line,"FILE OK ") || strings.HasPrefix(line,"FILE ERR ") {return "",false}
- if line=="FILE" || strings.HasPrefix(line,"FILE ") {
+ upper:=strings.ToUpper(line)
+ if strings.HasPrefix(upper,"FILE OK ") || strings.HasPrefix(upper,"FILE ERR ") {return "",false}
+ if upper=="FILE" || strings.HasPrefix(upper,"FILE ") {
   if !callRE.MatchString(s.peer) {return "FILE ERR invalid callsign",true}
   if len(line)>240 {return "FILE ERR command too long",true}
   for _,r:=range line {if r<32 || r>126 {return "FILE ERR ASCII commands only",true}}
   args:=strings.Fields(line)
   if len(args)==1 {return "FILE OK PUT <name> <size> <sha256> | DATA <offset> <hex> | END | ABORT",true}
+  args[1]=strings.ToUpper(args[1])
   reply:=s.handleUpload(args,&s.direct)
   return strings.Replace(reply,"BBS ","FILE ",1),true
  }
  // Replies from another BBS must never become commands (reply loops).
- if strings.HasPrefix(line,"BBS OK ") || strings.HasPrefix(line,"BBS ERR ") || strings.HasPrefix(line,"BBS RadioDeck:") { return "",false }
+ if strings.HasPrefix(upper,"BBS OK ") || strings.HasPrefix(upper,"BBS ERR ") || strings.HasPrefix(upper,"BBS RADIODECK:") { return "",false }
  if line == "" {return "",false}
  if s.draft!=nil {return s.compose(line),true}
- if line == "BBS" {
+ if upper == "BBS" {
   s.interactive=true
   if !callRE.MatchString(s.peer) {return "BBS ERR invalid callsign",true}
   if news,err:=s.store.Bulletin();err==nil && news!="" {
    return "BBS OK WELCOME NEWS: "+news+" | HELP for menu",true
   }
- } else if !strings.HasPrefix(line,"BBS ") {
+ } else if !strings.HasPrefix(upper,"BBS ") {
   if !s.interactive { return "",false }
   line="BBS "+line
  }
@@ -173,8 +221,12 @@ func (s *Session) Handle(raw string) (string,bool) {
  if len(line)>240 { return "BBS ERR command too long",true }
  for _,r := range line { if r<32 || r>126 { return "BBS ERR ASCII commands only",true } }
  args := strings.Fields(line)
- if len(args)==1 || (len(args)==2 && args[1]=="HELP") {
-  return "BBS RadioDeck: HELP | INFO | PING | NEWS | MAIL [call] | LIST [n] | READ <id> [page] | BOARDS [n] | BOARD <name> [n] | BREAD <id> [page] | PUT <name> <size> <sha256> | DATA <offset> <hex> | END | ABORT | QUIT",true
+ if len(args)==1 {return mainMenu,true}
+ args[1]=strings.ToUpper(args[1])
+ if args[1]=="HELP" || args[1]=="?" || args[1]=="MENU" {
+  if len(args)==3 && strings.EqualFold(args[2],"FILE") {return "BBS OK FILE: PUT <name> <size> <sha256> | DATA <offset> <hex> | END | ABORT",true}
+  if s.board!="" {return "BBS OK MENU BOARD "+s.board+": LIST [n] | READ <n> | MORE | BOARDS | INBOX | MAIL <call> | QUIT",true}
+  return mainMenu,true
  }
  if len(args)<2 {return "BBS ERR empty command",true}
  switch args[1] {
@@ -196,6 +248,7 @@ func (s *Session) Handle(raw string) (string,bool) {
  case "QUIT":
   if len(args)!=2 {return "BBS ERR QUIT takes no arguments",true}
   s.interactive=false
+  s.board="";s.readingID=""
   s.pending=nil
   return "BBS OK QUIT; back to chat",true
  case "MAIL":
@@ -210,65 +263,117 @@ func (s *Session) Handle(raw string) (string,bool) {
   }
   s.draft=&mailDraft{}
   return "BBS OK MAIL To (callsign):",true
+ case "INBOX":
+  if len(args)!=2 {return "BBS ERR use INBOX",true}
+  s.board="";s.readingID=""
+  return s.listPersonal(1),true
  case "LIST":
+  if len(args)>3 {return "BBS ERR use LIST [number] or LIST <board>",true}
   n:=1
-  if len(args)>3 {return "BBS ERR use LIST [number]",true}
   if len(args)==3 {
-   var err error
-   n,err=strconv.Atoi(args[2])
-   if err!=nil || n<1 {return "BBS ERR invalid list number",true}
+   if index,ok:=indexNumber(args[2]);ok {n=index} else {
+    return s.selectBoard(args[2],1),true
+   }
   }
-  items,err:=s.store.List()
-  if err!=nil {return "BBS ERR mailbox unavailable",true}
-  var addressed []Item
-  for _,item:=range items {if item.To==s.peer && item.Name=="" {addressed=append(addressed,item)}}
-  if len(addressed)==0 {return "BBS OK LIST no addressed messages",true}
-  if n>len(addressed) {return "BBS ERR list number out of range",true}
-  item:=addressed[n-1]
-  return subjectReply(fmt.Sprintf("BBS OK LIST %d/%d ID %s FROM %s SUBJECT ",n,len(addressed),item.ID,item.From),item.Subject),true
- case "READ":
-  if len(args)<3 || len(args)>4 {return "BBS ERR use READ <id> [page]",true}
+  if s.board!="" {return s.listBoard(n),true}
+  return s.listPersonal(n),true
+ case "READ","BREAD":
+  if len(args)<3 || len(args)>4 {return "BBS ERR use READ <number> [page]",true}
   page:=1
-  if len(args)==4 {n,e:=strconv.Atoi(args[3]);if e!=nil || n<1 {return "BBS ERR invalid page",true};page=n}
-  items,err:=s.store.List()
-  if err!=nil {return "BBS ERR mailbox unavailable",true}
-  for _,item:=range items {
-   if item.ID==args[2] && item.To==s.peer && item.Name=="" {return textPage("READ",item.Text,page),true}
+  if len(args)==4 {n,ok:=indexNumber(args[3]);if !ok {return "BBS ERR invalid page",true};page=n}
+  public:=args[1]=="BREAD"
+  id:=args[2]
+  if n,ok:=indexNumber(id);ok {
+   if s.board!="" {
+    posts,err:=s.store.Posts()
+    if err!=nil {return "BBS ERR boards unavailable",true}
+    matching:=boardPosts(posts,s.board)
+    if n>len(matching) {return "BBS ERR no such article; LIST",true}
+    id=matching[n-1].ID;public=true
+   } else if public {return "BBS ERR select a board first: BOARDS",true
+   } else {
+    items,err:=s.personalItems()
+    if err!=nil {return "BBS ERR mailbox unavailable",true}
+    if n>len(items) {return "BBS ERR no such message; INBOX",true}
+    id=items[n-1].ID
+   }
   }
-  return "BBS ERR message not found",true
- case "BOARDS", "BOARD", "BREAD":
-  names,posts,err:=s.store.BoardSnapshot()
+  // Existing explicit post IDs work with READ and BREAD.
+  if strings.HasPrefix(id,"post-") {public=true}
+  return s.readRecord(public,id,page),true
+ case "MORE","NEXT","N":
+  if s.readingID=="" {return "BBS ERR first READ a message or article",true}
+  reply:=s.readRecord(s.readingPublic,s.readingID,s.readingPage+1)
+  if reply=="BBS ERR page out of range" {return "BBS OK END of text | LIST for entries | BOARDS for boards",true}
+  return reply,true
+ case "BOARDS":
+  names,_,err:=s.store.BoardSnapshot()
   if err!=nil {return "BBS ERR boards unavailable",true}
-  if args[1]=="BREAD" {
-   if len(args)<3 || len(args)>4 {return "BBS ERR use BREAD <id> [page]",true}
-   page:=1
-   if len(args)==4 {page,err=strconv.Atoi(args[3]);if err!=nil || page<1 {return "BBS ERR invalid page",true}}
-   for _,post:=range posts {if post.ID==args[2] {return postPage(post.Text,page),true}}
-   return "BBS ERR post not found",true
-  }
-  index:=1
-  if args[1]=="BOARDS" {
-   if len(args)>3 {return "BBS ERR use BOARDS [number]",true}
-   if len(args)==3 {index,err=strconv.Atoi(args[2])}
-      if len(names)==0 {return "BBS OK BOARDS no public boards",true}
-   if err!=nil || index<1 || index>len(names) {return "BBS ERR invalid board index",true}
-   return fmt.Sprintf("BBS OK BOARDS %d/%d %s",index,len(names),names[index-1]),true
-  }
-  if len(args)<3 || len(args)>4 {return "BBS ERR use BOARD <name> [number]",true}
-  if len(args)==4 {index,err=strconv.Atoi(args[3])}
-  if boardIndex(names,strings.ToUpper(args[2]))<0 {return "BBS ERR board not found",true}
-  var matching []Post
-  for _,post:=range posts {if post.Board==strings.ToUpper(args[2]) {matching=append(matching,post)}}
-  if len(matching)==0 {return "BBS OK BOARD no articles",true}
-  if err!=nil || index<1 || index>len(matching) {return "BBS ERR invalid article index",true}
-  post:=matching[index-1]
-  return subjectReply(fmt.Sprintf("BBS OK BOARD %d/%d ID %s SUBJECT ",index,len(matching),post.ID),post.Subject),true
+  if len(names)==0 {return "BBS OK BOARDS no public boards",true}
+  if len(args)>3 {return "BBS ERR use BOARDS [page]",true}
+  page:=1
+  if len(args)==3 {n,ok:=indexNumber(args[2]);if !ok {return "BBS ERR invalid board page",true};page=n}
+  const perPage=6
+  pages:=(len(names)+perPage-1)/perPage
+  if page>pages {return "BBS ERR board page out of range",true}
+  start:=(page-1)*perPage
+  end:=min(start+perPage,len(names))
+  entries:=[]string{}
+  for i:=start;i<end;i++ {entries=append(entries,fmt.Sprintf("%d %s",i+1,names[i]))}
+  suffix:=" | BOARD <number/name>"
+  if page<pages {suffix+=fmt.Sprintf(" | BOARDS %d",page+1)}
+  return fmt.Sprintf("BBS OK BOARDS %d/%d: %s%s",page,pages,strings.Join(entries," | "),suffix),true
+ case "BOARD":
+  if len(args)<3 || len(args)>4 {return "BBS ERR use BOARD <name/number> [article]",true}
+  n:=1
+  if len(args)==4 {index,ok:=indexNumber(args[3]);if !ok {return "BBS ERR invalid article number",true};n=index}
+  return s.selectBoard(args[2],n),true
  case "PUT","DATA","END","ABORT":
   return s.handleUpload(args,&s.pending),true
  }
- return "BBS ERR unknown command; BBS HELP",true
+ return "BBS ERR unknown command; HELP for menu",true
 }
 
+
+// Numbered lists are scoped to either the selected public board or the inbox.
+func (s *Session) selectBoard(name string,n int) string {
+ names,_,err:=s.store.BoardSnapshot()
+ if err!=nil {return "BBS ERR boards unavailable"}
+ if i,ok:=indexNumber(name);ok {
+  if i>len(names) {return "BBS ERR no such board; BOARDS"}
+  name=names[i-1]
+ }
+ name=strings.ToUpper(name)
+ if boardIndex(names,name)<0 {return "BBS ERR board not found; BOARDS"}
+ s.board=name;s.readingID=""
+ return s.listBoard(n)
+}
+func (s *Session) listBoard(n int) string {
+ posts,err:=s.store.Posts()
+ if err!=nil {return "BBS ERR boards unavailable"}
+ matching:=boardPosts(posts,s.board)
+ if len(matching)==0 {return "BBS OK BOARD "+s.board+" is empty | BOARDS for other boards"}
+ if n>len(matching) || n<1 {return "BBS ERR no such article; LIST"}
+ p:=matching[n-1]
+ suffix:=fmt.Sprintf(" | READ %d; MORE for pages",n)
+ if n<len(matching) {suffix+=fmt.Sprintf(" | LIST %d",n+1)}
+ return subjectReplyWithHint(fmt.Sprintf("BBS OK BOARD %s %d/%d SUBJECT ",s.board,n,len(matching)),p.Subject,suffix)
+}
+func (s *Session) listPersonal(n int) string {
+ items,err:=s.personalItems()
+ if err!=nil {return "BBS ERR mailbox unavailable"}
+ if len(items)==0 {return "BBS OK LIST no addressed messages"}
+ if n>len(items)||n<1 {return "BBS ERR list number out of range; INBOX"}
+ item:=items[n-1]
+ suffix:=fmt.Sprintf(" | READ %d; MORE for pages",n)
+ if n<len(items) {suffix+=fmt.Sprintf(" | LIST %d",n+1)}
+ return subjectReplyWithHint(fmt.Sprintf("BBS OK LIST %d/%d ID %s FROM %s SUBJECT ",n,len(items),item.ID,item.From),item.Subject,suffix)
+}
+func subjectReplyWithHint(prefix,subject,hint string) string {
+ text:=radioText(subject)
+ if limit:=240-len(prefix)-len(hint);len(text)>limit {text=text[:limit-3]+"..."}
+ return prefix+text+hint
+}
 
 // Keep each reply within the 240-byte host-frame limit. Short legacy replies
 // retain their exact format; longer posts can be fetched a page at a time.
@@ -301,6 +406,7 @@ func (s *Session) compose(line string) string {
  case "BBS QUIT":
   s.draft=nil
   s.interactive=false
+  s.board="";s.readingID=""
   s.pending=nil
   return "BBS OK QUIT; back to chat"
  case "/EX":
