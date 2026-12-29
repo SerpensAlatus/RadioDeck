@@ -519,7 +519,7 @@ func (c *conn) perform(ctx context.Context, a action) error {
 					}
 					if b.Control == 0x5f && string(b.Payload) == "XX\x00" {
 						c.s.emit(Event{Channel: a.channel, Kind: "tx", Text: a.text})
-						c.s.emit(Event{Channel: a.channel, Kind: "accepted", Text: "TNC hat Daten angenommen"})
+						c.s.emit(Event{Channel: a.channel, Kind: "accepted", Text: "TNC hat Daten zur Übertragung angenommen; Zustellung noch nicht geprüft"})
 						return nil
 					}
 					if b.Control == 0x5f {
