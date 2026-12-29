@@ -173,7 +173,7 @@ func TestIndependentBoardsAndMigration(t *testing.T) {
  if err:=s.DeleteBoard("ALL");err==nil {t.Fatal("nonempty board deleted")}
  if err:=s.DeletePost(posts[1].ID);err!=nil {t.Fatal(err)}
  peer:=NewSession(s,"TEST-1")
- if r,_:=peer.Handle("BBS BOARD ALL");r!="BBS OK BOARD ALL is empty | BOARDS for other boards" {t.Fatal(r)}
+ if r,_:=peer.Handle("BBS BOARD ALL");r!="BBS OK BOARD ALL is empty | BOARD for all boards" {t.Fatal(r)}
  if r,_:=peer.Handle("BBS BOARDS");r!="BBS OK BOARDS 1/1: 1 ALL | 2 OLD | 3 XYZ | BOARD <number/name>" {t.Fatal(r)}
  if err:=s.DeleteBoard("ALL");err!=nil {t.Fatal(err)}
  names,posts,err=s.BoardSnapshot()
@@ -218,16 +218,48 @@ func TestIncomingWelcomeAndGuidedNavigation(t *testing.T) {
  for _,frame:=range welcome {if len(frame)>240 {t.Fatal("oversized welcome",frame)}}
  check:=func(cmd,contains string){t.Helper();r,ok:=peer.Handle(cmd);if !ok || !strings.Contains(r,contains) || len(r)>240 {t.Fatal(cmd,r,ok)}}
  if _,ok:=peer.Handle("Hello from chat");ok {t.Fatal("greeting consumed chat")}
- check("bbs","BOARD <name/number>")
- check("help","BOARD <name/number>")
- check("boards","1 ALL | 2 TECH | 3 XYZ")
- check("list all","BOARD ALL 1/1 SUBJECT Welcome | READ 1")
+ check("bBs","BOARD (public boards)")
+ check("hElP","BOARD (public boards)")
+ check("bOaRd","1 ALL | 2 TECH | 3 XYZ")
+ check("board aLl","BOARD ALL 1/1 SUBJECT Welcome | READ 1")
  check("read 1","BBS OK BREAD 1/2 ")
  check("more","BBS OK BREAD 2/2 AAAAAAAAAALast page.")
  check("n","END of text")
- check("board 2","BOARD TECH is empty")
+ check("bOaRd 2","BOARD TECH is empty")
  check("inbox","READ 1")
  check("read 1","BBS OK READ Hello from mail")
  check("quit","back to chat")
  if _,ok:=peer.Handle("hello");ok {t.Fatal("ordinary chat consumed")}
+}
+
+func TestCaseInsensitiveBoardAndMailCommands(t *testing.T) {
+ store,err:=Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ for i:=1;i<=8;i++ {if err:=store.CreateBoard(fmt.Sprintf("TEST%d",i));err!=nil {t.Fatal(err)}}
+ if err:=store.SavePost(Post{Board:"TEST7",Subject:"Mixed Case",Text:"Keep My Case"});err!=nil {t.Fatal(err)}
+ posts,err:=store.Posts()
+ if err!=nil || len(posts)!=1 {t.Fatal(posts,err)}
+ peer:=NewSession(store,"TEST-1")
+ check:=func(command,want string){t.Helper();r,ok:=peer.Handle(command);if !ok || !strings.Contains(r,want) || len(r)>240 {t.Fatal(command,r,ok)}}
+ check("bBs","BOARD (public boards)")
+ check("board","BOARD /2")
+ check("BoArD /2","7 TEST7 | 8 TEST8")
+ check("board 7","SUBJECT Mixed Case")
+ check("rEaD 1","Keep My Case")
+ check("read "+strings.ToUpper(posts[0].ID),"Keep My Case")
+ check("board","BOARD DIRECTORY")
+ if peer.board!="" || peer.readingID!="" {t.Fatal("directory retained selection")}
+ check("boards 2","7 TEST7 | 8 TEST8")
+ check("mail test-2","Subject:")
+ check("My Subject","Enter text")
+ check("bBs help","complete draft")
+ check("MiXeD Message","/EX to save")
+ check("/eX","MAIL saved")
+ items,err:=store.List()
+ if err!=nil || len(items)!=1 || items[0].Subject!="My Subject" || items[0].Text!="MiXeD Message" {t.Fatal(items,err)}
+ other:=NewSession(store,"TEST-2")
+ if reply,ok:=other.Handle("bBs rEaD "+strings.ToUpper(items[0].ID));!ok || !strings.Contains(reply,"MiXeD Message") {t.Fatal(reply,ok)}
+ check("mAiL","To (callsign)")
+ check("/aBoRt","cancelled")
+ check("qUiT","back to chat")
 }

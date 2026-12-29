@@ -37,7 +37,7 @@ if a response is missing. Test on a controlled station before unattended use.
 
 ## Interactive use from an ordinary packet terminal
 
-Connect to the configured station. The welcome explains how to open the BBS. Type `BBS` to enter the menu, then `BOARDS`, then `BOARD 1` (or `LIST ALL`), then `READ 1`. Type `MORE` for the next page. Commands are case insensitive. Explicit `BBS` still opens the service manually. The following commands can be entered without the BBS prefix until `QUIT` returns the connection to normal chat:
+Connect to the configured station. The welcome explains how to open the BBS. Type `BBS` to enter the menu, then `board` to see the directory, `board 1` (or `board all`) to open a board, then `read 1`. Type `MORE` for the next page. Commands, callsigns, board names and record IDs are case insensitive; message text, subjects and filenames retain their original case. Explicit `BBS` still opens the service manually. The following commands can be entered without the BBS prefix until `QUIT` returns the connection to normal chat:
 
 | Command | Result |
 | --- | --- |
@@ -51,8 +51,9 @@ Connect to the configured station. The welcome explains how to open the BBS. Typ
 | LIST board | Select a board by name and list its first entry |
 | READ number [page] | Read an entry by its displayed number in the selected board or inbox |
 | MORE / NEXT / N | Read the next page of the last selected entry |
-| BOARDS [page] | Show numbered public boards (six per page) |
-| BOARD name-or-number [article] | Select a board and list an article |
+| BOARD | Show the numbered public board directory |
+| BOARD name-or-number [article] | Open a board and list an article |
+| BOARD /page | Show another directory page, e.g. board /2 |
 | BREAD id [page] | Read a public post; long posts are returned in numbered pages |
 | QUIT | Leave BBS mode (the AX.25 link stays connected) |
 
@@ -69,7 +70,7 @@ INFO and NEWS. The browser can compose an offline message for a callsign,
 reply to an existing message, remove stored records, and publish, edit or
 remove public posts. Create named boards independently, including empty boards. Deleting the final post leaves its board intact. Only empty boards can be deleted. Existing posts automatically migrate into the catalog.
 
-NEWS appears after the automatic greeting on confirmed inbound AX.25 connect, and on explicit BBS/NEWS requests. HELP shows the context-specific menu. No greeting is sent on an outbound connect or while disarmed. Explicit READ/BREAD record IDs remain accepted for older clients.
+NEWS appears after the automatic greeting on confirmed inbound AX.25 connect, and on explicit BBS/NEWS requests. HELP shows the context-specific menu. No greeting is sent on an outbound connect or while disarmed. Explicit READ/BREAD record IDs and the older BOARDS [page] spelling remain accepted for older clients; the interactive menu advertises only BOARD.
 INFO and NEWS currently support 200 printable ASCII
 characters. Mail and public post subjects support 100 characters; both bodies support 4096 characters. The station operator should not
 publish personal or sensitive information. There is no automatic forwarding

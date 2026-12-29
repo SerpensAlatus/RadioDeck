@@ -150,7 +150,7 @@ func (s *Session) Welcome(local string) []string {
  if news,err:=s.store.Bulletin();err==nil && news!="" {result=append(result,"BBS OK NEWS "+news)}
  return result
 }
-const mainMenu = "BBS OK MENU: BOARDS | BOARD <name/number> | LIST [n] | READ <n> | MORE | INBOX | MAIL <call> | NEWS | INFO | HELP FILE | QUIT"
+const mainMenu = "BBS OK MENU: BOARD (public boards) | INBOX (your mail) | MAIL <call> (write mail) | NEWS | INFO | LIST [n] | READ <n> | MORE | HELP FILE | QUIT (chat)"
 func indexNumber(value string) (int,bool) {n,e:=strconv.Atoi(value);return n,e==nil&&n>0}
 func boardPosts(posts []Post,name string) []Post {
  result:=[]Post{}
@@ -168,18 +168,18 @@ func (s *Session) readRecord(public bool,id string,page int) string {
  if public {
   posts,err:=s.store.Posts()
   if err!=nil {return "BBS ERR boards unavailable"}
-  for _,p:=range posts {if p.ID==id {
+  for _,p:=range posts {if strings.EqualFold(p.ID,id) {
    reply:=postPage(p.Text,page)
-   if strings.HasPrefix(reply,"BBS OK ") {s.readingID=id;s.readingPublic=true;s.readingPage=page}
+   if strings.HasPrefix(reply,"BBS OK ") {s.readingID=p.ID;s.readingPublic=true;s.readingPage=page}
    return reply
   }}
   return "BBS ERR post not found"
  }
  items,err:=s.personalItems()
  if err!=nil {return "BBS ERR mailbox unavailable"}
- for _,item:=range items {if item.ID==id {
+ for _,item:=range items {if strings.EqualFold(item.ID,id) {
   reply:=textPage("READ",item.Text,page)
-  if strings.HasPrefix(reply,"BBS OK ") {s.readingID=id;s.readingPublic=false;s.readingPage=page}
+  if strings.HasPrefix(reply,"BBS OK ") {s.readingID=item.ID;s.readingPublic=false;s.readingPage=page}
   return reply
  }}
  return "BBS ERR message not found"
@@ -224,7 +224,7 @@ func (s *Session) Handle(raw string) (string,bool) {
  args[1]=strings.ToUpper(args[1])
  if args[1]=="HELP" || args[1]=="?" || args[1]=="MENU" {
   if len(args)==3 && strings.EqualFold(args[2],"FILE") {return "BBS OK FILE: PUT <name> <size> <sha256> | DATA <offset> <hex> | END | ABORT",true}
-  if s.board!="" {return "BBS OK MENU BOARD "+s.board+": LIST [n] | READ <n> | MORE | BOARDS | INBOX | MAIL <call> | QUIT",true}
+  if s.board!="" {return "BBS OK MENU BOARD "+s.board+": LIST [n] | READ <n> | MORE | BOARD (all boards) | INBOX | MAIL <call> | QUIT",true}
   return mainMenu,true
  }
  if len(args)<2 {return "BBS ERR empty command",true}
@@ -289,7 +289,7 @@ func (s *Session) Handle(raw string) (string,bool) {
     matching:=boardPosts(posts,s.board)
     if n>len(matching) {return "BBS ERR no such article; LIST",true}
     id=matching[n-1].ID;public=true
-   } else if public {return "BBS ERR select a board first: BOARDS",true
+   } else if public {return "BBS ERR select a board first: BOARD",true
    } else {
     items,err:=s.personalItems()
     if err!=nil {return "BBS ERR mailbox unavailable",true}
@@ -298,32 +298,25 @@ func (s *Session) Handle(raw string) (string,bool) {
    }
   }
   // Existing explicit post IDs work with READ and BREAD.
-  if strings.HasPrefix(id,"post-") {public=true}
+  if strings.HasPrefix(strings.ToLower(id),"post-") {public=true}
   return s.readRecord(public,id,page),true
  case "MORE","NEXT","N":
   if s.readingID=="" {return "BBS ERR first READ a message or article",true}
   reply:=s.readRecord(s.readingPublic,s.readingID,s.readingPage+1)
-  if reply=="BBS ERR page out of range" {return "BBS OK END of text | LIST for entries | BOARDS for boards",true}
+  if reply=="BBS ERR page out of range" {return "BBS OK END of text | LIST for entries | BOARD for all boards",true}
   return reply,true
- case "BOARDS":
-  names,_,err:=s.store.BoardSnapshot()
-  if err!=nil {return "BBS ERR boards unavailable",true}
-  if len(names)==0 {return "BBS OK BOARDS no public boards",true}
-  if len(args)>3 {return "BBS ERR use BOARDS [page]",true}
+ case "BOARDS": // Legacy spelling; keep existing syntax for older clients.
+  if len(args)>3 {return "BBS ERR use BOARD or BOARD /<page>",true}
   page:=1
   if len(args)==3 {n,ok:=indexNumber(args[2]);if !ok {return "BBS ERR invalid board page",true};page=n}
-  const perPage=6
-  pages:=(len(names)+perPage-1)/perPage
-  if page>pages {return "BBS ERR board page out of range",true}
-  start:=(page-1)*perPage
-  end:=min(start+perPage,len(names))
-  entries:=[]string{}
-  for i:=start;i<end;i++ {entries=append(entries,fmt.Sprintf("%d %s",i+1,names[i]))}
-  suffix:=" | BOARD <number/name>"
-  if page<pages {suffix+=fmt.Sprintf(" | BOARDS %d",page+1)}
-  return fmt.Sprintf("BBS OK BOARDS %d/%d: %s%s",page,pages,strings.Join(entries," | "),suffix),true
+  return s.showBoards(page,true),true
  case "BOARD":
-  if len(args)<3 || len(args)>4 {return "BBS ERR use BOARD <name/number> [article]",true}
+  if len(args)==2 {return s.showBoards(1,false),true}
+  if len(args)==3 && strings.HasPrefix(args[2],"/") {
+   page,ok:=indexNumber(strings.TrimPrefix(args[2],"/"));if !ok {return "BBS ERR invalid board page",true}
+   return s.showBoards(page,false),true
+  }
+  if len(args)>4 {return "BBS ERR use BOARD or BOARD <name/number>",true}
   n:=1
   if len(args)==4 {index,ok:=indexNumber(args[3]);if !ok {return "BBS ERR invalid article number",true};n=index}
   return s.selectBoard(args[2],n),true
@@ -334,16 +327,38 @@ func (s *Session) Handle(raw string) (string,bool) {
 }
 
 
+// BOARD without an argument shows the catalog; BOARD <name/number> opens one.
+// BOARDS remains a legacy alias, including its original reply prefix.
+func (s *Session) showBoards(page int,legacy bool) string {
+ names,_,err:=s.store.BoardSnapshot()
+ if err!=nil {return "BBS ERR boards unavailable"}
+ prefix:="BBS OK BOARD DIRECTORY"
+ if legacy {prefix="BBS OK BOARDS"}
+ if len(names)==0 {s.board="";s.readingID="";return prefix+" no public boards"}
+ const perPage=6
+ pages:=(len(names)+perPage-1)/perPage
+ if page<1 || page>pages {return "BBS ERR board page out of range"}
+ s.board="";s.readingID=""
+ start:=(page-1)*perPage
+ end:=min(start+perPage,len(names))
+ entries:=[]string{}
+ for i:=start;i<end;i++ {entries=append(entries,fmt.Sprintf("%d %s",i+1,names[i]))}
+ suffix:=" | BOARD <number/name>"
+ if !legacy {suffix=" | Type BOARD <number/name> to open"}
+ if page<pages {suffix+=fmt.Sprintf(" | BOARD /%d",page+1)}
+ return fmt.Sprintf("%s %d/%d: %s%s",prefix,page,pages,strings.Join(entries," | "),suffix)
+}
+
 // Numbered lists are scoped to either the selected public board or the inbox.
 func (s *Session) selectBoard(name string,n int) string {
  names,_,err:=s.store.BoardSnapshot()
  if err!=nil {return "BBS ERR boards unavailable"}
  if i,ok:=indexNumber(name);ok {
-  if i>len(names) {return "BBS ERR no such board; BOARDS"}
+  if i>len(names) {return "BBS ERR no such board; BOARD"}
   name=names[i-1]
  }
  name=strings.ToUpper(name)
- if boardIndex(names,name)<0 {return "BBS ERR board not found; BOARDS"}
+ if boardIndex(names,name)<0 {return "BBS ERR board not found; BOARD"}
  s.board=name;s.readingID=""
  return s.listBoard(n)
 }
@@ -351,7 +366,7 @@ func (s *Session) listBoard(n int) string {
  posts,err:=s.store.Posts()
  if err!=nil {return "BBS ERR boards unavailable"}
  matching:=boardPosts(posts,s.board)
- if len(matching)==0 {return "BBS OK BOARD "+s.board+" is empty | BOARDS for other boards"}
+ if len(matching)==0 {return "BBS OK BOARD "+s.board+" is empty | BOARD for all boards"}
  if n>len(matching) || n<1 {return "BBS ERR no such article; LIST"}
  p:=matching[n-1]
  suffix:=fmt.Sprintf(" | READ %d; MORE for pages",n)
@@ -415,7 +430,7 @@ func (s *Session) compose(line string) string {
   s.draft=nil
   return "BBS OK MAIL saved"
  }
- if strings.HasPrefix(line,"BBS ") {return "BBS ERR complete draft with /EX or /ABORT"}
+ if strings.HasPrefix(strings.ToUpper(line),"BBS ") {return "BBS ERR complete draft with /EX or /ABORT"}
  if len(line)>240 {return "BBS ERR line max 240 characters"}
  for _,r:=range line {if r<32 || r>126 {return "BBS ERR ASCII text only"}}
  d:=s.draft
