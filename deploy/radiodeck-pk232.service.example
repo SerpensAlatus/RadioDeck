@@ -1,0 +1,34 @@
+[Unit]
+Description=RadioDeck PK-232MBX (native AX.25)
+After=local-fs.target
+ConditionPathExists=/dev/serial/by-id/REPLACE_WITH_ADAPTER
+
+[Service]
+Type=exec
+# Supply a local preflight check for services using this TNC.
+ExecStartPre=/usr/local/lib/radiodeck/check-pk232
+Environment=RADIODECK_NATIVE_TX=false
+ExecStart=/usr/local/lib/radiodeck/radiodeck -listen 127.0.0.1:8080 -backend pk232 -aea-profile native-ax25 -aea-device /dev/serial/by-id/REPLACE_WITH_ADAPTER -aea-baud 9600 -aea-fixed-rts -mycall REPLACE_WITH_CALLSIGN -native-tx=${RADIODECK_NATIVE_TX} -network-file /var/lib/radiodeck/nodes.json
+Restart=no
+TimeoutStopSec=65
+DynamicUser=yes
+SupplementaryGroups=dialout
+StateDirectory=radiodeck
+StateDirectoryMode=0700
+UMask=0077
+# aeaserial checks all /proc/*/fd before and after TIOCEXCL.
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+DevicePolicy=closed
+DeviceAllow=/dev/serial/by-id/REPLACE_WITH_ADAPTER rw
+
+[Install]
+WantedBy=multi-user.target

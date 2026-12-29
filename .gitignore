@@ -1,0 +1,13 @@
+/bin/
+/dist/
+/radiodeck
+/ax25-check
+/nodes.json
+*.log
+*.pcap
+*.pcapng
+.env
+.env.*
+*.password
+*.key
+*.pem

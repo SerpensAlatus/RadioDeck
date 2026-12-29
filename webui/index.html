@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#111315">
+  <title>RadioDeck · Ham Radio Cockpit</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+  <script defer src="network.js"></script>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="radio" viewBox="0 0 24 24"><circle cx="12" cy="9" r="2"/><path d="M7.8 4.8a6 6 0 0 0 0 8.4m8.4 0a6 6 0 0 0 0-8.4M5 2a10 10 0 0 0 0 14m14 0a10 10 0 0 0 0-14M8 22l4-11 4 11m-6-4h4"/></symbol>
+  <symbol id="network" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="6" rx="1"/><rect x="2" y="16" width="7" height="6" rx="1"/><rect x="15" y="16" width="7" height="6" rx="1"/><path d="M12 8v4m-6.5 4v-4h13v4"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><path d="m9 4 1-2h4l1 2 2 1 2.4-.2 2 3.4-1.6 2v3.6l1.6 2-2 3.4L17 19l-2 1-1 2h-4l-1-2-2-1-2.4.2-2-3.4 1.6-2v-3.6l-1.6-2 2-3.4L7 5Z"/><circle cx="12" cy="12" r="3.6"/></symbol>
+  <symbol id="pulse" viewBox="0 0 24 24"><path d="M1 12h5l4-9 4 18 4-9h5"/></symbol>
+  <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10M6 10h3l2-4 3 8 2-4h2"/></symbol>
+  <symbol id="console" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m8 0h8"/></symbol>
+  <symbol id="pauseIcon" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14"/></symbol>
+  <symbol id="playIcon" viewBox="0 0 24 24"><path d="m6 4 13 8-13 8Z"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15m-9 4v7m4-7v7"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+  <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14m0-14L5 19"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+  <symbol id="receive" viewBox="0 0 24 24"><path d="M12 3v15m-7-7 7 7 7-7M4 22h16"/></symbol>
+  <symbol id="transmit" viewBox="0 0 24 24"><path d="M12 18V3m-7 7 7-7 7 7M4 22h16"/></symbol>
+  <symbol id="linkIcon" viewBox="0 0 24 24"><path d="m10 14 4-4m-5 0 5-5a4.25 4.25 0 0 1 6 6l-4 4m-1-1-5 5a4.25 4.25 0 0 1-6-6l4-4"/></symbol>
+</svg>
+<header><div class="mast">
+  <h1><svg class="logo"><use href="#radio"/></svg><span>Radio<span>Deck</span></span></h1>
+  <nav aria-label="Ansicht">
+    <button id="stationTab" class="active" aria-pressed="true" aria-controls="stationView"><svg><use href="#radio"/></svg>Cockpit</button>
+    <button id="networkTab" aria-pressed="false" aria-controls="networkView"><svg><use href="#network"/></svg>Network</button>
+  </nav>
+  <div class="indicators">
+    <strong id="driverLed" role="status">Verbinde</strong>
+    <time id="utc">--:--:--</time><small>UTC</small>
+    <button class="icon" id="settings" title="Hardware und Stationsstatus" aria-label="Hardware und Stationsstatus"><svg><use href="#gear"/></svg></button>
+  </div>
+</div></header>
+<p id="actionError" role="alert"></p>
+<p id="initError" role="alert"></p>
+<main>
+  <div id="stationView">
+    <div class="rack">
+      <section id="tnc" class="unit" aria-label="TNC-Frontplatte">
+        <div class="panel">
+          <div class="brand">
+            <div class="maker"><span id="maker">AEA</span></div>
+            <div class="model" id="model">PK-232<em>MBX</em></div>
+            <div id="modelSub">Multimode Data Controller</div>
+            <div class="vents" aria-hidden="true"></div>
+          </div>
+          <div class="instrument">
+            <div class="bezel">
+              <div class="lcd">
+                <div><small>MYCALL</small><strong id="displayCall">—</strong></div>
+                <div><small id="portName">MODE</small><strong id="displayMode">—</strong></div>
+                <div><small>CH</small><strong id="displayChannel">00</strong></div>
+              </div>
+            </div>
+            <div class="lamps" aria-label="Statusanzeigen">
+              <span id="powerLamp">PWR</span><span id="hostLamp">HOST</span>
+              <span id="rxLamp">RXD</span><span id="txLamp">TXD</span>
+              <span id="linkLamp">CON</span><span id="queueLamp">STA</span>
+              <span id="modeLamp">RX ONLY</span><span id="errorLamp">ERR</span>
+            </div>
+          </div>
+          <div class="tuner">
+            <div class="dial" id="dial" role="slider" tabindex="0" aria-label="Kanal wählen" aria-valuemin="0" aria-valuemax="9" aria-valuenow="0">
+              <div id="ticks" aria-hidden="true"></div>
+              <div class="knob"><div class="cap"></div></div>
+            </div>
+            <span>CHANNEL</span>
+          </div>
+        </div>
+        <div class="controls">
+          <label id="preview" hidden>
+            <select id="plate" aria-label="Virtuelle Frontplatte">
+              <option value="pk232">PK-232MBX</option>
+              <option value="digirig">Dire Wolf</option>
+            </select>
+          </label>
+          <button id="hardwareButton" hidden><svg><use href="#gear"/></svg> Hardware</button>
+          <div class="keygroup" id="tncModes" role="group" aria-label="TNC-Betriebsmodus">
+            <button id="tncRx" disabled>RX ONLY</button>
+            <button id="tncTx" disabled>TX ENABLE</button>
+            <button id="tncStandalone" disabled>STANDALONE</button>
+          </div>
+          <div id="readonlyMode" hidden>Nur Empfang</div>
+          <div class="keygroup operating" role="group" aria-label="Betriebsmodus">
+            <button id="normal">Normal</button><button id="emergency">Notfunk</button>
+          </div>
+        </div>
+        <div id="confirmMode" hidden>
+          <span id="modeWarning">Der Wechsel kann ein TNC-Profil ändern und Verbindungen oder Warteschlangen unterbrechen.</span>
+          <button id="confirmSwitch">Wechsel bestätigen</button><button id="cancelSwitch">Abbrechen</button>
+        </div>
+      </section>
+      <section class="unit telemetry" aria-label="Live-Telemetrie">
+        <div class="meter">
+          <h2><svg><use href="#pulse"/></svg>Live-Telemetrie</h2>
+          <div class="counters">
+            <div><span><svg><use href="#receive"/></svg> RX</span><strong id="rxTotal">—</strong><small>Frames</small></div>
+            <div><span><svg><use href="#transmit"/></svg> TX</span><strong id="txTotal">—</strong><small>Frames</small></div>
+            <div><span><svg><use href="#linkIcon"/></svg> Links</span><strong id="linkTotal">—</strong><small>Aktiv</small></div>
+          </div>
+        </div>
+        <div class="scope">
+          <div class="legend">Paketaktivität <b id="rate">—</b><span>RX</span><span>TX</span></div>
+          <svg id="chart" role="img" aria-label="Empfangene und gesendete Frames der letzten Minute" viewBox="0 0 590 64" preserveAspectRatio="none">
+            <defs><linearGradient id="fade" x2="0" y2="100%"><stop stop-color="currentColor" stop-opacity=".55"/><stop offset="1" stop-color="currentColor" stop-opacity=".03"/></linearGradient></defs>
+            <path id="area" fill="url(#fade)"/><path id="rxPath"/><path id="txPath"/>
+          </svg>
+          <div class="axis"><span>−60 s</span><span>−45 s</span><span>−30 s</span><span>−15 s</span><span>Jetzt</span></div>
+        </div>
+      </section>
+      <section class="unit monitorUnit" id="monitorUnit">
+        <div class="toolbar">
+          <div class="tabs">
+            <button id="monitorTab" class="active" aria-pressed="true" aria-controls="monitor"><svg><use href="#screen"/></svg> Packet-Monitor</button>
+            <button id="terminalTab" aria-pressed="false" aria-controls="terminalView"><svg><use href="#console"/></svg> Terminal</button>
+          </div>
+          <button id="otherChannel" hidden></button>
+          <div class="tools">
+            <select id="filter" aria-label="Paketfilter">
+              <option value="all">Alle Frames</option><option value="ui">UI</option><option value="control">Control</option>
+              <option value="monitor">Monitor</option><option value="invalid">Ungültig</option>
+            </select>
+            <button id="pause" class="icon" aria-label="Monitor anhalten" aria-pressed="false" title="Monitor anhalten"><svg><use href="#pauseIcon"/></svg></button>
+            <button id="clear" class="icon" aria-label="Monitoransicht leeren" title="Monitoransicht leeren"><svg><use href="#trash"/></svg></button>
+            <button id="maximize" class="icon" aria-label="Ansicht vergrößern" aria-pressed="false" title="Ansicht vergrößern"><svg><use href="#expand"/></svg></button>
+          </div>
+        </div>
+        <div class="terminal" id="monitor" role="log" aria-live="off" aria-label="Packet-Monitor" tabindex="0"></div>
+        <div id="terminalView" hidden>
+          <div class="row">
+            <select id="channel" aria-label="Kanal"></select>
+            <input id="peer" placeholder="Rufzeichen / Pfad" aria-label="Rufzeichen">
+            <button id="connect" disabled>Verbinden</button>
+            <button id="disconnect" disabled>Trennen</button>
+          </div>
+          <div class="terminal" id="terminal" role="log" aria-live="polite"></div>
+          <form class="row" id="send">
+            <input id="message" placeholder="Nachricht" aria-label="Nachricht">
+            <button id="sendButton" disabled>Senden</button>
+          </form>
+          <p class="muted" id="driverHelp"></p>
+        </div>
+        <div class="monitorFoot">
+          <span id="monitorStatus"></span>
+          <span id="lastPacket"></span>
+          <button id="follow">Zum Ende ↓</button>
+        </div>
+      </section>
+    </div>
+    <footer><span id="connection">WebSocket …</span><span id="tncConfirmed"></span><span class="runtime"><svg><use href="#clock"/></svg> <span id="uptime"></span></span><span id="version"></span></footer>
+  </div>
+  <dialog id="configDialog" aria-labelledby="configTitle">
+    <div class="top">
+      <h2 id="configTitle">Hardware &amp; Station</h2>
+      <button class="icon" aria-label="Schließen" id="closeDialog"><svg><use href="#cross"/></svg></button>
+    </div>
+    <div class="row">
+      <select id="hardware" aria-label="Hardware" aria-describedby="hardwareHint" disabled></select>
+      <button id="applyHardware" disabled>Übernehmen</button>
+    </div>
+    <p class="muted" id="hardwareHint"></p>
+    <p>Aktiv · <strong id="activeHardware" role="status">…</strong></p>
+    <div id="confirmHardware" hidden>
+      <p id="switchWarning"></p>
+      <button id="confirmHardwareSwitch">Hardwarewechsel bestätigen</button>
+      <button id="cancelHardware">Abbrechen</button>
+    </div>
+    <p id="dialogError" class="invalid" role="alert"></p>
+    <div class="stat"><span>Treiber</span><b id="driverName"></b></div>
+    <div class="stat"><span>MYCALL</span><b id="mycall"></b></div>
+    <div class="stat"><span>Kanalstatus</span><b id="link"></b></div>
+    <div class="stat"><span>XMITOK</span><b id="xmitok"></b></div>
+    <div class="stat"><span>Audio</span><b id="audio"></b></div>
+    <div class="stat"><span>PTT</span><b id="ptt"></b></div>
+    <h2>TNC-Konfiguration · nur lesen</h2><p class="muted" id="tncConfig"></p>
+    <p id="standaloneHelp" hidden>STANDALONE ermöglicht konfigurierte autonome Funkfunktionen.</p>
+    <small>MailDrop ist nicht angebunden. Nachrichten und Einstellungen bleiben unverändert.</small>
+  </dialog>
+  <section id="networkView" hidden aria-label="Network">
+    <div class="top">
+      <div>
+        <h2>Packet-Radio-Netz</h2>
+        <strong class="led" id="engineState" role="status">LinBPQ</strong>
+        <span class="muted" id="netUpdated"></span>
+      </div>
+      <button id="netRefresh">Aktualisieren</button>
+    </div>
+    <p id="engineHint" class="muted"></p>
+    <p role="alert" id="netError"></p>
+    <section class="card">
+      <div class="top">
+        <h2>Entfernte Nodes <span id="remoteCount" class="accent"></span></h2>
+        <button id="addRemote">+ Node hinzufügen</button>
+      </div>
+      <form id="remoteForm" hidden>
+        <div class="fields">
+          <label>Rufzeichen mit SSID<input id="remoteCall" required maxlength="9" placeholder="DB0ABC-1" autocapitalize="characters"></label>
+          <label>Verbindungsart<select id="remoteKind">
+            <option value="axudp">AXUDP</option><option value="axip">AXIP</option>
+            <option value="radio">Funk · AX.25</option><option value="netrom">NET/ROM</option>
+          </select></label>
+          <label id="portField">LinBPQ-Port<input id="remotePort" type="number" min="1" max="64" required></label>
+          <label id="hostField">Hostname oder IPv4<input id="remoteHost" maxlength="100" placeholder="node.example.org" required></label>
+          <label id="udpField">UDP-Zielport<input id="remoteUDP" type="number" min="1" max="65535" required></label>
+        </div>
+        <label class="check"><input type="checkbox" id="remoteRetry"> Nach Abbruch automatisch neu verbinden</label>
+        <details>
+          <summary>Dienste vorbereiten</summary>
+          <div class="fields">
+            <label>Mailbox-Rufzeichen<input id="remoteMailbox" maxlength="9"></label>
+            <label>Convers-Rufzeichen<input id="remoteConvers" maxlength="9"></label>
+          </div>
+          <label class="check"><input type="checkbox" id="remoteForward"> Als Store-&amp;-Forward-Partner vormerken</label>
+          <small>Diese Angaben werden lokal gespeichert. Sie starten keine Dienste und lösen keine Weiterleitung aus.</small>
+        </details>
+        <div class="row"><button id="saveRemote">Speichern</button><button type="button" id="cancelRemote">Abbrechen</button></div>
+      </form>
+      <div id="remotes"></div>
+      <details id="maps" hidden>
+        <summary>Zuordnungen für bpq32.cfg</summary>
+        <p class="muted">Die MAP-Zeilen gehören in den CONFIG-Abschnitt des jeweiligen BPQAXIP-Ports. RadioDeck ändert die laufende Engine nicht.</p>
+        <pre id="mapLines"></pre>
+      </details>
+    </section>
+    <div class="netTables">
+      <section class="card">
+        <h2>Erreichbare Nodes · NET/ROM</h2>
+        <div class="row" id="discovery" hidden>
+          <select id="knownNode" aria-label="Erreichbaren Node auswählen"></select>
+          <button id="useNode">Übernehmen</button>
+        </div>
+        <pre id="netNodes"></pre>
+      </section>
+      <section class="card"><h2>Routingtabelle · Nachbarn</h2><pre id="netRoutes"></pre></section>
+      <section class="card"><h2>LinBPQ-Ports</h2><pre id="netPorts"></pre></section>
+      <section class="card"><h2>Aktive AX.25-Links</h2><pre id="netLinks"></pre></section>
+      <section class="card"><h2>LinBPQ-Sitzungen</h2><pre id="netUsers"></pre></section>
+      <section class="card"><h2>Stationsdienste</h2>
+        <p class="muted">Mailbox, Convers und Store &amp; Forward sind in Vorbereitung.</p>
+        <p>SYSOP über Funk · gesperrt</p>
+      </section>
+    </div>
+  </section>
+</main>
+</body>
+</html>
