@@ -52,6 +52,7 @@ $('confirmHardwareSwitch').onclick = () => action('hardware', selection().id, tr
 function controls() {
   if (offline) {
     for (const id of [...Object.keys(modes), 'normal','emergency','connect','disconnect','sendButton','applyHardware','confirmSwitch','confirmHardwareSwitch','hardware','plate']) $(id).disabled = true;
+    $('bbsHelp').disabled = $('bbsMail').disabled = $('bbsUpload').disabled = true;
     return;
   }
   $('channel').disabled = false;
@@ -97,6 +98,7 @@ function controls() {
     $('disconnect').disabled ||= !ch.state || ch.state === 'S01';
     $('sendButton').disabled ||= !ch.connected || ch.peer.toUpperCase() !== target;
   }
+  $('bbsHelp').disabled = $('bbsMail').disabled = $('bbsUpload').disabled = $('sendButton').disabled || !state.hardware.capabilities?.file_transfer || !state.channels[+$('channel').value].connected || bbsUploading;
   $('normal').disabled = $('emergency').disabled = busy;
 }
 
@@ -266,7 +268,7 @@ function terminal() {
       direction, ch.peer, 'offen ' + ch.outstanding].filter(Boolean).join(' · ') : 'Unbekannt');
   if (!$('terminalView').hidden) {
     logLines($('terminal'), state.events.filter(e =>
-      (e.channel === channel || ['system','offline','error','tnc_mode'].includes(e.kind)) && !monitored.has(e.kind)));
+      e.channel === channel && ['rx','tx'].includes(e.kind)));
     $('monitorStatus').textContent = 'CH ' + pad(channel) + ' · ' + $('link').textContent;
     $('monitorStatus').classList.toggle('hold', offline);
     $('lastPacket').textContent = '';
@@ -416,6 +418,20 @@ function render(next) {
 function updatePanel() {
   const h = state.hardware;
   const sim = h.id === 'simulation';
+  const caps = h.capabilities || {};
+  const values = state.device_telemetry || {};
+  const fields = [
+    ['battery', 'batteryField', 'batteryValue', values.battery_percent == null ? '—' : values.battery_percent + ' %'],
+    ['external_power', 'externalPowerField', 'externalPowerValue', values.external_power == null ? '—' : values.external_power ? 'OK' : 'Aus'],
+    ['signal_strength', 'signalField', 'signalValue', values.signal_dbm == null ? '—' : values.signal_dbm + ' dBm'],
+    ['gps', 'gpsField', 'gpsValue', '—']
+  ];
+  $('deviceTelemetry').hidden = !fields.some(([cap]) => caps[cap]);
+  for (const [cap, id, valueId, value] of fields) {
+    $(id).hidden = !caps[cap];
+    $(valueId).textContent = value;
+  }
+  $('bbsAvailability').textContent = caps.mailbox ? 'Lokale Mailbox aktiviert' : 'Lokale Mailbox nicht aktiviert';
   controls();
   display();
   $('version').textContent = 'RadioDeck v' + state.version;
@@ -521,6 +537,88 @@ $('send').onsubmit = async e => {
   e.preventDefault();
   const message = $('message').value;
   if (await action('send', message) && $('message').value === message) $('message').value = '';
+};
+
+// Experimental RadioDeck BBS client. Explicit application-level replies
+// are required before advancing; a TNC queue ACK alone is not delivery.
+let bbsUploading = false;
+$('bbsHelp').onclick = () => action('send', 'BBS');
+$('bbsMail').onclick = async () => {
+  const message = $('message').value.trim();
+  if (!message || message.length > 200 || !/^[ -~]+$/.test(message)) {
+    $('bbsProgress').textContent = 'Text im Nachrichtenfeld eingeben (1–200 ASCII-Zeichen).';
+    return;
+  }
+  if (await action('send', 'BBS MAIL ' + message)) {
+    $('bbsProgress').textContent = 'Sendeauftrag angenommen; auf BBS OK MAIL saved warten.';
+  }
+};
+$('bbsRefresh').onclick = async () => {
+  const box = $('bbsInbox');
+  try {
+    const response = await fetch('/api/mailbox', {cache:'no-store'});
+    if (!response.ok) throw new Error(response.status === 404 ? 'Lokale Mailbox nicht aktiviert.' : 'Mailbox nicht verfügbar.');
+    const items = await response.json();
+    box.replaceChildren(...items.map(item => {
+      const row = part('div', '', 'row');
+      row.append(part('span', item.from + ' · ' + new Date(item.time).toLocaleString()));
+      if (item.name) {
+        const a = part('a', item.name + ' (' + item.size + ' B)');
+        a.href = '/api/mailbox?file=' + encodeURIComponent(item.id);
+        a.download = item.name;
+        row.append(a);
+      } else row.append(part('span', item.text));
+      return row;
+    }));
+    if (!items.length) box.textContent = 'Keine Nachrichten oder Dateien.';
+  } catch (e) { box.textContent = e.message; }
+};
+$('bbsUpload').onclick = async () => {
+  if (bbsUploading || !state || offline || busy) return;
+  const file = $('bbsFile').files?.[0];
+  const channel = +$('channel').value;
+  const session = state.session;
+  const peer = state.channels[channel].peer;
+  const status = $('bbsProgress');
+  if (!file || file.size < 1 || file.size > 16384 || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(file.name) || file.name.includes('..')) {
+    status.textContent = 'Dateiname: A-Z, 0-9, Punkt, Unterstrich, Bindestrich; 1–16384 Byte.';
+    return;
+  }
+  if (!window.confirm('Datei ' + file.name + ' unverschlüsselt per Funk an ' + peer + ' senden?')) return;
+  bbsUploading = true;
+  controls();
+  const same = () => !offline && state?.session === session && +$('channel').value === channel && state.channels[channel].connected && state.channels[channel].peer === peer && state.tnc_mode === 'tx';
+  const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
+  const exchange = async (command, expect) => {
+    if (!same()) throw new Error('Verbindung geändert.');
+    const before = new Set(state.events.filter(e => e.channel === channel && e.kind === 'rx').map(e => e.time + e.text));
+    if (!await action('send', command)) throw new Error('Sendeauftrag fehlgeschlagen.');
+    const until = Date.now() + 45000;
+    while (Date.now() < until) {
+      if (!same()) throw new Error('Verbindung geändert.');
+      const reply = state.events.find(e => e.channel === channel && e.kind === 'rx' && !before.has(e.time + e.text) && e.text.trim().startsWith('BBS '));
+      if (reply) {
+        if (reply.text.trim() !== expect) throw new Error(reply.text.trim());
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve,250));
+    }
+    throw new Error('Keine BBS-Antwort; Ergebnis ungewiss.');
+  };
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
+    status.textContent = 'Upload vorbereiten …';
+    await exchange('BBS PUT ' + file.name + ' ' + file.size + ' ' + digest,'BBS OK PUT 0');
+    for (let offset=0; offset<bytes.length; offset+=80) {
+      const chunk = bytes.slice(offset,offset+80);
+      await exchange('BBS DATA ' + offset + ' ' + hex(chunk),'BBS OK DATA ' + (offset+chunk.length));
+      status.textContent = (offset+chunk.length) + ' / ' + bytes.length + ' Byte bestätigt';
+    }
+    await exchange('BBS END','BBS OK END saved');
+    status.textContent = 'Datei von der Gegenstation gespeichert.';
+  } catch(e) { status.textContent = 'Upload gestoppt: ' + e.message; }
+  finally { bbsUploading = false; controls(); }
 };
 
 function subscribe() {

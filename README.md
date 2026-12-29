@@ -1,6 +1,6 @@
 # RadioDeck
 
-**A browser-based packet radio station for amateur operators.**
+**Beyond Packet Radio. A browser-based packet radio station for amateur operators.**
 
 RadioDeck brings a TNC front panel, a live packet monitor and an AX.25 terminal into a single Go application. Run it on a Linux station computer and operate it from a desktop or mobile browser. The web interface is embedded in the executable and works offline.
 
@@ -60,6 +60,10 @@ ssh -N -L 8080:127.0.0.1:8080 user@station.example.org
 Replace the example login and host with your own.
 
 <br clear="all">
+
+## Development
+
+[Roadmap](docs/roadmap.md) · [Experimental mailbox and attachment protocol](docs/bbs.md)
 
 ## Hardware and network support
 

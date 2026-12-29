@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"radiodeck/internal/aea"
+ "radiodeck/internal/bbs"
 	"radiodeck/internal/aeaserial"
 	"radiodeck/internal/core"
 	"radiodeck/internal/nativeax25"
@@ -21,6 +22,7 @@ type config struct {
 	baud                                           int
 	peer                                           string
 	fixedRTS, nativeTX                             bool
+	mailbox *bbs.Store
 }
 
 func (cfg config) station() (*station.Station, error) {
@@ -60,6 +62,7 @@ func (cfg config) pk232() station.Backend {
 	h := station.Hardware{
 		ID: "pk232", Label: "PK-232MBX", Detail: cfg.profile + " · nur Empfang",
 		Audio: "PK-232MBX", PTT: "Gesperrt bei Empfangsbereitschaft", Controls: native,
+        Capabilities: station.Capabilities{PacketMonitor:true, ConnectedAX25:native, Mailbox:native && cfg.nativeTX && cfg.mailbox!=nil, FileTransfer:native && cfg.nativeTX},
 	}
 	if native {
 		driver = "AEA native AX.25"
@@ -98,6 +101,7 @@ func (cfg config) direWolf() station.Backend {
 		ID: "digirig", Label: "Digirig Mobile · Dire Wolf",
 		Detail: fmt.Sprintf("KISS/TCP %s · nur Empfang", cfg.kiss),
 		Audio:  "Digirig über Dire Wolf", PTT: "Extern · kein TX durch RadioDeck",
+ Capabilities: station.Capabilities{PacketMonitor:true},
 	}
 	if addr, err := netip.ParseAddrPort(cfg.kiss); err != nil || !addr.Addr().IsLoopback() || addr.Port() == 0 {
 		h.Unavailable = "Für -direwolf-kiss eine lokale Loopback-IP mit Port angeben"

@@ -61,13 +61,19 @@ test('direct terminal waits for ARM, selects the incoming channel and checks the
   assert(requests[0].confirm && $('tncStandalone').disabled && !$('connect').disabled);
   const ch = state.channels[3];
   Object.assign(ch,{direction:'inbound', connected:true, state:'S05', peer:'TEST-7'});
-  state.events.push({time:state.now, text:'Hallo', kind:'rx', channel:3});
+  state.events.push({time:state.now, text:'Hallo', kind:'rx', channel:3},
+    {time:state.now, text:'TNC hat Daten angenommen',kind:'accepted',channel:3});
+  hardware.capabilities = {packet_monitor:true, connected_ax25:true, file_transfer:true};
+  state.hardware.capabilities = hardware.capabilities;
   await refresh();
   assert(!$('otherChannel').hidden && $('connect').disabled);
   $('otherChannel').click();
   assert.equal($('channel').value,'3');
   assert(!$('terminalView').hidden && $('monitorStatus').textContent.includes('eingehend'));
   assert(!$('sendButton').disabled && !$('disconnect').disabled);
+  assert.equal($('terminal').children.length,1);
+  assert(!$('bbsUpload').disabled);
+  assert($('batteryField').hidden && $('gpsField').hidden);
   $('message').value = 'Antwort';
   await $('send').onsubmit({preventDefault() {}});
   assert.equal(requests[1].channel,3);

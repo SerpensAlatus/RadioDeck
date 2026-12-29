@@ -97,8 +97,13 @@ func (s *Session) Action(ctx context.Context, ch int, kind, text string) error {
 		if err != nil {
 			return err
 		}
-	case "send":
-		if s.cfg.Peer != "" && (len(text) > 255 || strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\x00\r\n")) {
+	case "bbs-send":
+        peer, reply, ok := strings.Cut(text, "\n")
+        if !ok || !callsign.MatchString(peer) || len(reply) == 0 || len(reply) > 240 || strings.ContainsAny(reply, "\x00\r\n") {
+            return errors.New("invalid mailbox reply")
+        }
+    case "send":
+        if s.cfg.Peer != "" && (len(text) > 255 || strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\x00\r\n")) {
 			return errors.New("Eine Chatzeile mit maximal 255 Byte eingeben")
 		}
 		if len(text) == 0 || len([]byte(text)) > 330 {
@@ -435,7 +440,15 @@ func (c *conn) perform(ctx context.Context, a action) error {
 		return err
 	}
 	state := int(status[0]-0x30) + 1
-	if peer := c.s.cfg.Peer; peer != "" {
+    mailbox := a.kind == "bbs-send"
+    if mailbox {
+        expected, reply, ok := strings.Cut(a.text, "\n")
+        if !ok || !strings.EqualFold(strings.TrimSpace(string(status[5:])), expected) {
+            return errors.New("mailbox peer changed")
+        }
+        a.kind, a.text = "send", reply
+    }
+    if peer := c.s.cfg.Peer; peer != "" {
 		if a.kind == "connect" && a.text != peer {
 			return fmt.Errorf("Nur direkte Verbindung zu %s erlaubt", peer)
 		}
@@ -480,7 +493,7 @@ func (c *conn) perform(ctx context.Context, a action) error {
 		return err
 	case "send":
 		payload := []byte(a.text)
-		if c.s.cfg.Peer != "" {
+		if mailbox || c.s.cfg.Peer != "" {
 			payload = append(payload, '\r')
 		}
 		if err := c.write(ctx, aea.Block{Control: byte(0x20 + a.channel), Payload: payload}); err != nil {
@@ -506,7 +519,7 @@ func (c *conn) perform(ctx context.Context, a action) error {
 					}
 					if b.Control == 0x5f && string(b.Payload) == "XX\x00" {
 						c.s.emit(Event{Channel: a.channel, Kind: "tx", Text: a.text})
-						c.s.emit(Event{Channel: a.channel, Kind: "accepted", Text: "TNC-Datenbestätigung; keine Ende-zu-Ende-Bestätigung"})
+						c.s.emit(Event{Channel: a.channel, Kind: "accepted", Text: "TNC hat Daten angenommen"})
 						return nil
 					}
 					if b.Control == 0x5f {

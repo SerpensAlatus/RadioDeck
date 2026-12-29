@@ -21,14 +21,18 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"radiodeck/internal/core"
+ "radiodeck/internal/bbs"
 	"radiodeck/internal/nativeax25"
 	"radiodeck/internal/network"
 	"radiodeck/internal/station"
 	"radiodeck/webui"
 )
 
-func handler(c *station.Station, nodes *network.Manager) http.Handler {
+func handler(c *station.Station, nodes *network.Manager, stores ...*bbs.Store) http.Handler {
 	mux := http.NewServeMux()
+ var store *bbs.Store
+ if len(stores)>0 {store=stores[0]}
+ mux.HandleFunc("/api/mailbox",mailboxHandler(store))
 	mux.Handle("/api/network", networkHandler(nodes))
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
@@ -115,6 +119,8 @@ func readAction(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func main() {
 	var cfg config
+ var mailboxDir string
+ flag.StringVar(&mailboxDir,"bbs-dir","","Opt-in mailbox storage directory (native AX.25, loopback only)")
 	flag.BoolVar(&cfg.demo, "demo", false, "Nur Simulation mit virtuellem Packet-Verkehr und flüchtigem Testnetz")
 	flag.StringVar(&cfg.listen, "listen", "127.0.0.1:8080", "HTTP listen address")
 	flag.StringVar(&cfg.backend, "backend", "auto", "auto, simulation, pk232 oder digirig")
@@ -128,6 +134,14 @@ func main() {
 	flag.StringVar(&cfg.mycall, "mycall", "N0CALL", "Stationsrufzeichen")
 	cfg.net.flags()
 	flag.Parse()
+ if mailboxDir!="" {
+  if cfg.demo || !cfg.nativeTX || cfg.profile!="native-ax25" || !strings.HasPrefix(cfg.listen,"127.0.0.1:") {
+   log.Fatal("-bbs-dir requires native AX.25, -native-tx and loopback; unavailable in demo")
+  }
+  var err error
+  cfg.mailbox,err=bbs.Open(mailboxDir)
+  if err!=nil {log.Fatal(err)}
+ }
 	if err := serve(cfg); err != nil {
 		log.Fatal(err)
 	}
@@ -160,7 +174,7 @@ func serve(cfg config) error {
 	}
 	defer s.Close()
 	log.Printf("RadioDeck – DARCP %s: http://%s", core.Version, listener.Addr())
-	h := handler(s, nodes)
+	h := handler(s, nodes, cfg.mailbox)
 	if cfg.demo {
 		h = demoLAN(h)
 	}
