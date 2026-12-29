@@ -214,9 +214,11 @@ func TestIncomingWelcomeAndGuidedNavigation(t *testing.T) {
  if err:=store.SaveMessage("TEST","TEST-2","Personal","Hello from mail");err!=nil {t.Fatal(err)}
  peer:=NewSession(store,"TEST-2")
  welcome:=peer.Welcome("TEST")
- if len(welcome)!=2 || !strings.Contains(welcome[0],"WELCOME TEST-2") || !strings.Contains(welcome[1],strings.Repeat("X",200)) {t.Fatal(welcome)}
+ if len(welcome)!=2 || !strings.Contains(welcome[0],"WELCOME TEST-2") || !strings.Contains(welcome[0],"Type BBS") || !strings.Contains(welcome[1],strings.Repeat("X",200)) {t.Fatal(welcome)}
  for _,frame:=range welcome {if len(frame)>240 {t.Fatal("oversized welcome",frame)}}
  check:=func(cmd,contains string){t.Helper();r,ok:=peer.Handle(cmd);if !ok || !strings.Contains(r,contains) || len(r)>240 {t.Fatal(cmd,r,ok)}}
+ if _,ok:=peer.Handle("Hello from chat");ok {t.Fatal("greeting consumed chat")}
+ check("bbs","BOARD <name/number>")
  check("help","BOARD <name/number>")
  check("boards","1 ALL | 2 TECH | 3 XYZ")
  check("list all","BOARD ALL 1/1 SUBJECT Welcome | READ 1")

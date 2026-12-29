@@ -75,3 +75,14 @@ func TestUnchangedNativeStatusNotRepeated(t *testing.T) {
 		t.Fatal("unsafe offline state")
 	}
 }
+
+func TestFirstConfirmedConnectedStatusAfterARM(t *testing.T) {
+ c:=New()
+ c.Reset("AEA native","N0CALL",false)
+ c.NativeEvent(0,"tnc_mode","tx",0)
+ c.NativeEvent(4,"status","41000TEST-1",0)
+ if ch:=c.Snapshot().Channels[4];!ch.Connected||ch.Direction!="inbound"{t.Fatal(ch)}
+ c.NativeEvent(5,"connecting","Connect TEST-2",0)
+ c.NativeEvent(5,"status","41000TEST-2",0)
+ if ch:=c.Snapshot().Channels[5];!ch.Connected||ch.Direction!="outbound"{t.Fatal(ch)}
+}

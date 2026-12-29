@@ -136,7 +136,7 @@ type upload struct {
 type mailDraft struct {
  to,subject,body string
 }
-type Session struct { store *Store; peer string; pending *upload; interactive bool; draft *mailDraft; direct *upload; board string; readingID string; readingPublic bool; readingPage int }
+type Session struct { store *Store; peer string; pending *upload; interactive bool; draft *mailDraft; direct *upload; board string; readingID string; readingPublic bool; readingPage int; greeted bool }
 func NewSession(s *Store, peer string) *Session {
  return &Session{store:s,peer:strings.ToUpper(peer)}
 }
@@ -145,10 +145,8 @@ func NewSession(s *Store, peer string) *Session {
 // Every frame is independently bounded, including a full configured NEWS.
 func (s *Session) Welcome(local string) []string {
  if !callRE.MatchString(s.peer) {return nil}
- s.interactive=true
- s.board=""
- s.readingID=""
- result:=[]string{fmt.Sprintf("BBS OK WELCOME %s to RadioDeck %s! Type BOARDS, then BOARD 1, then READ 1. INBOX: personal mail | MAIL <call>: write | HELP: menu | QUIT: chat",s.peer,local)}
+ s.greeted=true
+ result:=[]string{fmt.Sprintf("BBS OK WELCOME %s to RadioDeck %s! Type BBS to enter our packet mailbox and read boards or leave messages. Normal chat is also available. 73!",s.peer,local)}
  if news,err:=s.store.Bulletin();err==nil && news!="" {result=append(result,"BBS OK NEWS "+news)}
  return result
 }
@@ -210,6 +208,7 @@ func (s *Session) Handle(raw string) (string,bool) {
  if upper == "BBS" {
   s.interactive=true
   if !callRE.MatchString(s.peer) {return "BBS ERR invalid callsign",true}
+  if s.greeted {return mainMenu,true}
   if news,err:=s.store.Bulletin();err==nil && news!="" {
    return "BBS OK WELCOME NEWS: "+news+" | HELP for menu",true
   }

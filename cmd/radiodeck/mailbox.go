@@ -45,7 +45,7 @@ func (w *mailboxWorker) event(e nativeax25.Event) {
  c:=w.core.Snapshot().Channels[e.Channel]
  if e.Kind=="status" {
   previous:=w.last[e.Channel]
-  if previous.Connected==c.Connected && previous.Peer==c.Peer {return}
+  if previous.Connected==c.Connected && previous.Peer==c.Peer && previous.Direction==c.Direction {return}
   w.last[e.Channel]=c
   w.epoch[e.Channel].Add(1)
  } else if e.Kind=="link" || e.Kind=="connecting" {
@@ -68,6 +68,7 @@ func (w *mailboxWorker) run(radio mailboxRadio) {
  defer w.cancel()
  var sessions [10]*bbs.Session
  var peers [10]string
+ var greeted [10]bool
  // Never greet based on a raw link message: require a fresh confirmed
  // channel status, inbound direction and the existing explicit TX permission.
  valid:=func(v mailboxEvent) bool {
@@ -77,14 +78,14 @@ func (w *mailboxWorker) run(radio mailboxRadio) {
   actual:=current.Channels[e.Channel]
   return current.TNCMode=="tx" && current.XMITOK=="ON" && actual.Connected && strings.EqualFold(actual.Peer,c.Peer)
  }
- send:=func(v mailboxEvent,reply string) bool {
-  if !valid(v) {return false}
+ send:=func(v mailboxEvent,reply string) (attempted,accepted bool) {
+  if !valid(v) {return false,false}
   ctx,cancel:=context.WithTimeout(w.ctx,12*time.Second)
   defer cancel()
   if err:=radio.Action(ctx,v.event.Channel,"bbs-send",strings.ToUpper(v.channel.Peer)+"\n"+reply);err!=nil {
-   log.Printf("mailbox reply failed: %v",err);return false
+   log.Printf("mailbox reply failed on CH %d to %s: %v",v.event.Channel,v.channel.Peer,err);return true,false
   }
-  return true
+  return true,true
  }
  for {
   select {
@@ -93,21 +94,27 @@ func (w *mailboxWorker) run(radio mailboxRadio) {
    if w.ctx.Err()!=nil {return}
    e,c:=v.event,v.channel
    if e.Kind=="offline" || (e.Kind=="tnc_mode" && e.Text!="tx") {
-    sessions=[10]*bbs.Session{}; peers=[10]string{}; continue
+    sessions=[10]*bbs.Session{}; peers=[10]string{}; greeted=[10]bool{}; continue
    }
    if e.Kind=="connecting" || (e.Kind=="link" && strings.Contains(strings.ToUpper(e.Text),"DISCONNECTED")) || !c.Connected || peers[e.Channel]!=c.Peer {
     sessions[e.Channel]=nil
+    greeted[e.Channel]=false
     peers[e.Channel]=c.Peer
    }
    if !valid(v) {continue}
-   if e.Kind=="status" && c.Direction=="inbound" && sessions[e.Channel]==nil {
-    session:=bbs.NewSession(w.store,c.Peer)
-    sessions[e.Channel]=session
+   if (e.Kind=="status" || e.Kind=="rx") && c.Direction=="inbound" && !greeted[e.Channel] {
+    if sessions[e.Channel]==nil {sessions[e.Channel]=bbs.NewSession(w.store,c.Peer)}
+    session:=sessions[e.Channel]
     local:=w.core.Snapshot().MYCALL
-    for _,reply:=range session.Welcome(local) {
-     if !send(v,reply) {break}
+    for i,reply:=range session.Welcome(local) {
+     attempted,accepted:=send(v,reply)
+     // Do not lose the greeting if a stale event was skipped before sending.
+     // Do not retry an uncertain transmission automatically.
+     if i==0 && attempted {greeted[e.Channel]=true}
+     if i==0 && accepted {log.Printf("BBS welcome accepted by TNC on CH %d for %s",e.Channel,c.Peer)}
+     if !accepted {break}
     }
-    continue
+    if e.Kind=="status" {continue}
    }
    if e.Kind!="rx" {continue}
    if sessions[e.Channel]==nil {sessions[e.Channel]=bbs.NewSession(w.store,c.Peer)}

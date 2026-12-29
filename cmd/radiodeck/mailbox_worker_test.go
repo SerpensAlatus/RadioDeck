@@ -40,7 +40,7 @@ func TestMailboxWelcomeOnConfirmedInboundOnly(t *testing.T) {
   case <-time.After(2*time.Second):t.Fatal("missing frame",part)
   }
  }
- event(0,"status","00000")
+ // First CO status can be connected immediately after ARM.
  event(0,"link","*** CONNECTED to DG3GMS")
  event(0,"status","41000DG3GMS")
  expect(0,"DG3GMS\nBBS OK WELCOME DG3GMS")
@@ -48,7 +48,8 @@ func TestMailboxWelcomeOnConfirmedInboundOnly(t *testing.T) {
  // Duplicate link indications must not restart the session or greet twice.
  event(0,"link","*** CONNECTED to DG3GMS")
  event(0,"status","41000DG3GMS")
- event(0,"rx","HELP")
+ event(0,"rx","ordinary chat")
+ event(0,"rx","BBS")
  expect(0,"BBS OK MENU")
  // Outbound connects are normal chat (no automated welcome).
  event(1,"status","00000")

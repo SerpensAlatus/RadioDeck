@@ -257,7 +257,7 @@ function terminal() {
   const ch = state.channels[channel];
   const direction = ch.direction === 'inbound' ? 'eingehend' : ch.direction === 'outbound' ? 'ausgehend' : '';
   const active = state.channels.find(c => c.connected && (c.id !== channel || $('terminalView').hidden));
-  $('otherChannel').hidden = !active || !state.hardware.ax25_peer || offline;
+  $('otherChannel').hidden = !active || !state.hardware.controls || offline;
   if (!$('otherChannel').hidden) {
     $('otherChannel').textContent = 'Kanal ' + active.id + ' · ' + active.peer + ' öffnen';
     $('otherChannel').onclick = () => { tune(active.id); viewTerminal(true); };
@@ -502,7 +502,7 @@ function updatePanel() {
   $('standaloneHelp').hidden = !h.controls || sim || !!h.ax25_peer || !!h.bbs_open;
   for (const ch of state.channels) {
     const option = $('channel').options[ch.id];
-    const label = 'Kanal ' + ch.id + (h.ax25_peer && ch.connected ? ' · ' + ch.peer : '');
+    const label = 'Kanal ' + ch.id + (ch.connected ? ' · ' + ch.peer : '');
     if (option.textContent !== label) option.textContent = label;
   }
   $('tncConfirmed').textContent = !h.controls ? 'Nur Empfang · keine Sendesteuerung'

@@ -4,7 +4,7 @@ First mailbox and attachment prototype for the native PK-232 AX.25 backend.
 It is disabled by default; add `-bbs-dir /path/to/private/mailbox` to an
 existing native station command with `-native-tx`. Omit `-ax25-peer` for open BBS access by any callsign. ARM verifies CFROM ALL; DISARM restores CFROM NONE.
 The operator must still ARM the radio. No automatic ARM or outbound connection
-is performed. Confirmed inbound connections get a one-time welcome and configured NEWS, while the operator has explicitly armed TX. Outbound connections are ordinary chat unless BBS is explicitly requested. QUIT returns to normal chat.
+is performed. Confirmed inbound connections get a one-time welcome with instructions to type BBS, followed by configured NEWS, while the operator has explicitly armed TX. Connections remain ordinary chat until BBS is explicitly requested. QUIT returns to normal chat.
 
 Open Terminal → Mailbox & Dateien to send a request, upload a small file to
 another RadioDeck BBS, or view/download local received messages and attachments.
@@ -37,7 +37,7 @@ if a response is missing. Test on a controlled station before unattended use.
 
 ## Interactive use from an ordinary packet terminal
 
-Connect to the configured station. The welcome opens BBS mode automatically on inbound connections. Type `BOARDS`, then `BOARD 1` (or `LIST ALL`), then `READ 1`. Type `MORE` for the next page. Commands are case insensitive. Explicit `BBS` still opens the service manually. The following commands can be entered without the BBS prefix until `QUIT` returns the connection to normal chat:
+Connect to the configured station. The welcome explains how to open the BBS. Type `BBS` to enter the menu, then `BOARDS`, then `BOARD 1` (or `LIST ALL`), then `READ 1`. Type `MORE` for the next page. Commands are case insensitive. Explicit `BBS` still opens the service manually. The following commands can be entered without the BBS prefix until `QUIT` returns the connection to normal chat:
 
 | Command | Result |
 | --- | --- |
