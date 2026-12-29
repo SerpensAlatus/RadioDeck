@@ -93,7 +93,7 @@ func (w *mailboxWorker) run(radio *nativeax25.Session) {
 
 // The station cockpit has no authentication. Restrict mailbox contents to
 // direct loopback requests, matching native TNC control's existing boundary.
-func mailboxHandler(store *bbs.Store) http.HandlerFunc {
+func mailboxHandler(store *bbs.Store, stationCall ...func() string) http.HandlerFunc {
  return func(w http.ResponseWriter,r *http.Request) {
   host,_,err:=net.SplitHostPort(r.RemoteAddr)
   ip:=net.ParseIP(host)
@@ -105,17 +105,60 @@ func mailboxHandler(store *bbs.Store) http.HandlerFunc {
   w.Header().Set("Cache-Control","no-store")
   w.Header().Set("X-Content-Type-Options","nosniff")
   if store==nil {http.Error(w,"mailbox disabled",404);return}
-  if r.URL.Query().Get("bulletin")=="1" {
+  if r.URL.Query().Get("admin")=="1" {
+   if r.Method=="GET" {
+    items,err:=store.List()
+    if err!=nil {http.Error(w,"mailbox unavailable",500);return}
+    posts,err:=store.Posts()
+    if err!=nil {http.Error(w,"boards unavailable",500);return}
+    info,err:=store.Info()
+    if err!=nil {http.Error(w,"info unavailable",500);return}
+    news,err:=store.Bulletin()
+    if err!=nil {http.Error(w,"news unavailable",500);return}
+    w.Header().Set("Content-Type","application/json")
+    json.NewEncoder(w).Encode(map[string]any{"items":items,"posts":posts,"info":info,"news":news})
+    return
+   }
+   if r.Method!="POST" {http.Error(w,"method",405);return}
+   var v struct {
+    Action string `json:"action"`
+    ID string `json:"id"`
+    Board string `json:"board"`
+    To string `json:"to"`
+    Subject string `json:"subject"`
+    Text string `json:"text"`
+   }
+   if !readAction(w,r,&v) {return}
+   var err error
+   switch v.Action {
+   case "post":
+    err=store.SavePost(bbs.Post{ID:v.ID,Board:v.Board,Subject:v.Subject,Text:v.Text})
+   case "delete-post": err=store.DeletePost(v.ID)
+   case "delete-item": err=store.DeleteItem(v.ID)
+   case "info": err=store.PublishInfo(v.Text)
+   case "news": err=store.Publish(v.Text)
+   case "message":
+    if len(stationCall)==0 {http.Error(w,"station callsign unavailable",400);return}
+    err=store.SaveMessage(stationCall[0](),v.To,v.Subject,v.Text)
+   default: http.Error(w,"unknown mailbox action",400);return
+   }
+   if err!=nil {http.Error(w,err.Error(),400);return}
+   w.WriteHeader(204)
+   return
+  }
+  if r.URL.Query().Get("bulletin")=="1" || r.URL.Query().Get("info")=="1" {
+   read,write:=store.Bulletin,store.Publish
+   if r.URL.Query().Get("info")=="1" {read,write=store.Info,store.PublishInfo}
    switch r.Method {
    case "GET":
-    text,err:=store.Bulletin()
+    text,err:=read()
     if err!=nil {http.Error(w,"bulletin unavailable",500);return}
     w.Header().Set("Content-Type","application/json")
     json.NewEncoder(w).Encode(map[string]string{"text":text})
    case "POST":
     var v struct {Text string `json:"text"`}
     if !readAction(w,r,&v) {return}
-    if err:=store.Publish(v.Text);err!=nil {http.Error(w,err.Error(),400);return}
+    if err:=write(v.Text);err!=nil {http.Error(w,err.Error(),400);return}
     w.WriteHeader(204)
    default: http.Error(w,"method",405)
    }

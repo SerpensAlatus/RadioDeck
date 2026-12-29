@@ -52,7 +52,7 @@ $('confirmHardwareSwitch').onclick = () => action('hardware', selection().id, tr
 function controls() {
   if (offline) {
     for (const id of [...Object.keys(modes), 'normal','emergency','connect','disconnect','sendButton','applyHardware','confirmSwitch','confirmHardwareSwitch','hardware','plate']) $(id).disabled = true;
-    for (const id of ['bbsHelp','bbsMail','bbsUpload','bbsInfo','bbsPing','bbsNews','bbsQuit']) $(id).disabled = true;
+    for (const id of ['bbsHelp','bbsMail','bbsUpload','bbsInfo','bbsPing','bbsNews','bbsQuit','directUpload']) $(id).disabled = true;
     return;
   }
   $('channel').disabled = false;
@@ -98,7 +98,7 @@ function controls() {
     $('disconnect').disabled ||= !ch.state || ch.state === 'S01';
     $('sendButton').disabled ||= !ch.connected || ch.peer.toUpperCase() !== target;
   }
-  for (const id of ['bbsHelp','bbsMail','bbsUpload','bbsInfo','bbsPing','bbsNews','bbsQuit']) $(id).disabled = $('sendButton').disabled || !state.hardware.capabilities?.file_transfer || !state.channels[+$('channel').value].connected || bbsUploading;
+  for (const id of ['bbsHelp','bbsMail','bbsUpload','bbsInfo','bbsPing','bbsNews','bbsQuit','directUpload']) $(id).disabled = $('sendButton').disabled || !state.hardware.capabilities?.file_transfer || !state.channels[+$('channel').value].connected || bbsUploading;
   $('normal').disabled = $('emergency').disabled = busy;
 }
 
@@ -558,14 +558,19 @@ $('bbsPublish').onclick = async () => {
   } catch(e) {status.textContent = e.message;}
 };
 $('bbsMail').onclick = async () => {
-  const message = $('message').value.trim();
-  if (!message || message.length > 200 || !/^[ -~]+$/.test(message)) {
-    $('bbsProgress').textContent = 'Text im Nachrichtenfeld eingeben (1–200 ASCII-Zeichen).';
-    return;
+  if (await action('send', 'BBS MAIL')) {
+    $('bbsProgress').textContent = 'Empfänger, Betreff und Text nacheinander im Terminal eingeben. /EX speichert; /ABORT bricht ab.';
   }
-  if (await action('send', 'BBS MAIL ' + message)) {
-    $('bbsProgress').textContent = 'Sendeauftrag angenommen; auf BBS OK MAIL saved warten.';
-  }
+};
+$('bbsPublishInfo').onclick = async () => {
+  const text = $('bbsStationInfo').value.trim(), status = $('bbsInfoStatus');
+  if (text.length > 200 || !/^[ -~]*$/.test(text)) { status.textContent = 'Maximal 200 ASCII-Zeichen.'; return; }
+  if (!window.confirm('Öffentliche Stationsbeschreibung für alle Funk-Gegenstationen ändern?')) return;
+  try {
+    const response = await fetch('/api/mailbox?info=1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+    if (!response.ok) throw new Error(await response.text());
+    status.textContent = 'Stationsbeschreibung gespeichert.';
+  } catch(e) {status.textContent = e.message;}
 };
 $('bbsRefresh').onclick = async () => {
   const box = $('bbsInbox');
@@ -575,27 +580,29 @@ $('bbsRefresh').onclick = async () => {
     const items = await response.json();
     const bulletin = await fetch('/api/mailbox?bulletin=1',{cache:'no-store'});
     if (bulletin.ok) $('bbsBulletin').value = (await bulletin.json()).text || '';
+    const info = await fetch('/api/mailbox?info=1',{cache:'no-store'});
+    if (info.ok) $('bbsStationInfo').value = (await info.json()).text || '';
     box.replaceChildren(...items.map(item => {
       const row = part('div', '', 'row');
-      row.append(part('span', item.from + ' · ' + new Date(item.time).toLocaleString()));
+      row.append(part('span', item.from + (item.to ? ' → ' + item.to : '') + ' · ' + new Date(item.time).toLocaleString()));
       if (item.name) {
         const a = part('a', item.name + ' (' + item.size + ' B)');
         a.href = '/api/mailbox?file=' + encodeURIComponent(item.id);
         a.download = item.name;
         row.append(a);
-      } else row.append(part('span', item.text));
+      } else { if (item.subject) row.append(part('strong', item.subject)); row.append(part('span', item.text)); }
       return row;
     }));
     if (!items.length) box.textContent = 'Keine Nachrichten oder Dateien.';
   } catch (e) { box.textContent = e.message; }
 };
-$('bbsUpload').onclick = async () => {
+async function transferFile(prefix, fileId, progressId) {
   if (bbsUploading || !state || offline || busy) return;
-  const file = $('bbsFile').files?.[0];
+  const file = $(fileId).files?.[0];
   const channel = +$('channel').value;
   const session = state.session;
   const peer = state.channels[channel].peer;
-  const status = $('bbsProgress');
+  const status = $(progressId);
   if (!file || file.size < 1 || file.size > 16384 || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(file.name) || file.name.includes('..')) {
     status.textContent = 'Dateiname: A-Z, 0-9, Punkt, Unterstrich, Bindestrich; 1–16384 Byte.';
     return;
@@ -612,30 +619,32 @@ $('bbsUpload').onclick = async () => {
     const until = Date.now() + 45000;
     while (Date.now() < until) {
       if (!same()) throw new Error('Verbindung geändert.');
-      const reply = state.events.find(e => e.channel === channel && e.kind === 'rx' && !before.has(e.time + e.text) && e.text.trim().startsWith('BBS '));
+      const reply = state.events.find(e => e.channel === channel && e.kind === 'rx' && !before.has(e.time + e.text) && e.text.trim().startsWith(prefix + ' '));
       if (reply) {
         if (reply.text.trim() !== expect) throw new Error(reply.text.trim());
         return;
       }
       await new Promise(resolve => setTimeout(resolve,250));
     }
-    throw new Error('Keine BBS-Antwort; Ergebnis ungewiss.');
+    throw new Error('Keine Antwort des Dateidienstes; Ergebnis ungewiss.');
   };
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
     status.textContent = 'Upload vorbereiten …';
-    await exchange('BBS PUT ' + file.name + ' ' + file.size + ' ' + digest,'BBS OK PUT 0');
+    await exchange(prefix + ' PUT ' + file.name + ' ' + file.size + ' ' + digest,prefix + ' OK PUT 0');
     for (let offset=0; offset<bytes.length; offset+=80) {
       const chunk = bytes.slice(offset,offset+80);
-      await exchange('BBS DATA ' + offset + ' ' + hex(chunk),'BBS OK DATA ' + (offset+chunk.length));
+      await exchange(prefix + ' DATA ' + offset + ' ' + hex(chunk),prefix + ' OK DATA ' + (offset+chunk.length));
       status.textContent = (offset+chunk.length) + ' / ' + bytes.length + ' Byte bestätigt';
     }
-    await exchange('BBS END','BBS OK END saved');
+    await exchange(prefix + ' END',prefix + ' OK END saved');
     status.textContent = 'Datei von der Gegenstation gespeichert.';
   } catch(e) { status.textContent = 'Upload gestoppt: ' + e.message; }
   finally { bbsUploading = false; controls(); }
-};
+}
+$('bbsUpload').onclick = () => transferFile('BBS','bbsFile','bbsProgress');
+$('directUpload').onclick = () => transferFile('FILE','directFile','directProgress');
 
 function subscribe() {
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/events');

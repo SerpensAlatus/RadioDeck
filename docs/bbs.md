@@ -19,7 +19,7 @@ Each command is a separate printable ASCII information frame (optional trailing
 CR). Send one at a time and wait for the corresponding reply.
 
 - `BBS` or `BBS HELP`: command menu.
-- `BBS MAIL Hello station`: store a message for the local operator.
+- `BBS MAIL [recipient]`: begin a message, then enter recipient, subject and body. Save with `/EX`; cancel with `/ABORT`.
 - `BBS PUT test.txt 3 <64 hex SHA256 digits>`: start an upload.
 - `BBS DATA 0 616263`: send bytes at offset 0, each encoded in two hex digits.
 - `BBS END`: commit only after length and SHA-256 match.
@@ -30,7 +30,7 @@ Partial uploads are in memory and discarded on link/session changes. Only
 completed records appear in the local mailbox. No stored file is executed.
 The prototype's hex representation favors compatibility with text terminals,
 not RF efficiency. YAPP and binary streaming with interoperability testing
-are future work. There is no remote reading of received personal mail.
+are future work. Addressed mail can be listed and read by the matching connected callsign; AX.25 callsigns are not authentication and radio contents are public. Old unaddressed messages stay visible in the local admin inbox.
 
 Application replies (`BBS OK ...`) acknowledge the relevant BBS operation,
 unlike a TNC's acceptance of outbound data. No automatic retry is attempted
@@ -46,12 +46,44 @@ frame, until `QUIT` returns the connection to normal chat:
 | --- | --- |
 | HELP | Display available commands |
 | PING | Receive an application-level PONG |
-| INFO | Read BBS protocol capabilities |
+| INFO | Read the station operator’s public description |
 | NEWS | Read the station operator's explicitly public bulletin |
-| MAIL Hello | Leave a message in the station's local inbox |
+| MAIL | Compose an addressed message; only /EX saves it |
+| LIST [number] | List addressed mail for the connected callsign, one entry at a time |
+| READ id | Read the addressed message by ID |
+| BOARDS [number] | List public board names |
+| BOARD name [number] | List posts on a board |
+| BREAD id | Read a public post |
 | QUIT | Leave BBS mode (the AX.25 link stays connected) |
 
 The browser's local mailbox panel lets the station operator publish a short
 public bulletin for NEWS. It is not a private message and is readable by
 any connected peer. Only the local browser can change it; RF commands cannot
 modify settings, invoke programs or control station hardware.
+
+
+## SYSOP console
+
+Select the **BBS** tab to manage messages, received files, public boards,
+INFO and NEWS. The browser can compose an offline message for a callsign,
+reply to an existing message, remove stored records, and publish, edit or
+remove public posts. A board is created by publishing its first post.
+The last post's removal removes that board from the public index.
+
+NEWS appears immediately when a connected peer opens the BBS using BBS;
+HELP shows the menu. It does not automatically transmit at AX.25 connect.
+INFO, NEWS and each post body currently support 200 printable ASCII
+characters; subjects are limited to 60. The station operator should not
+publish personal or sensitive information. There is no automatic forwarding
+and no authentication of callsign ownership.
+
+## Direct file transfer outside BBS mode
+
+The Terminal's **Datei direkt senden** control uses the `FILE` protocol,
+without entering BBS mode. It is an independent per-connection upload
+session using the same bounded, verified storage engine. The receiver
+must enable the file/mailbox service with `-bbs-dir`. Replies are
+`FILE OK ...`. File format is not restricted; a small image can be sent as
+a file. The 16 KiB limit still applies and no automatic image preview is
+provided. Stored direct files are available to the receiver in the SYSOP
+console. This is not a YAPP implementation.

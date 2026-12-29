@@ -32,7 +32,7 @@ jobs:
           go version
           go test -mod=vendor -race ./...
           go vet -mod=vendor ./...
-          node --test webui/terminal.test.cjs
+          node --test webui/*.test.cjs
       - name: Build Linux tester archives
         run: |
           mkdir -p dist

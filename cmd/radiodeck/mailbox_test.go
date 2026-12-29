@@ -15,7 +15,7 @@ func TestMailboxHTTP(t *testing.T) {
  store,err:=bbs.Open(t.TempDir())
  if err!=nil {t.Fatal(err)}
  s:=bbs.NewSession(store,"TEST-1")
- for _, command:=range []string{"BBS MAIL Hello station",fmt.Sprintf("BBS PUT demo.txt 3 %x",sha256.Sum256([]byte("abc"))),"BBS DATA 0 616263","BBS END"} {
+ for _, command:=range []string{"BBS MAIL TEST-2","Test subject","Hello station","/EX",fmt.Sprintf("BBS PUT demo.txt 3 %x",sha256.Sum256([]byte("abc"))),"BBS DATA 0 616263","BBS END"} {
   reply,ok:=s.Handle(command)
   if !ok || !strings.HasPrefix(reply,"BBS OK "){ t.Fatalf("%s: %s",command,reply) }
  }
@@ -63,4 +63,34 @@ func TestPublishBulletinOnlyFromLocalOrigin(t *testing.T) {
  if w:=post("http://example.invalid");w.Code!=403 {t.Fatal(w.Code)}
  if w:=post("http://127.0.0.1");w.Code!=204 {t.Fatal(w.Code,w.Body.String())}
  if reply,_:=bbs.NewSession(store,"TEST-1").Handle("BBS NEWS");reply!="BBS OK NEWS RadioDeck test bulletin" {t.Fatal(reply)}
+}
+
+func TestAdminBoardsAndMessages(t *testing.T) {
+ store,err:=bbs.Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ h:=mailboxHandler(store,func()string{return "TEST-1"})
+ post:=func(body string) {
+  t.Helper()
+  r:=httptest.NewRequest("POST","http://127.0.0.1/api/mailbox?admin=1",strings.NewReader(body))
+  r.RemoteAddr="127.0.0.1:1234"
+  r.Header.Set("Content-Type","application/json")
+  r.Header.Set("Origin","http://127.0.0.1")
+  w:=httptest.NewRecorder()
+  h.ServeHTTP(w,r)
+  if w.Code!=204 {t.Fatal(w.Code,w.Body.String())}
+ }
+ post(`{"action":"message","to":"TEST-2","subject":"Hello","text":"Reply online"}`)
+ post(`{"action":"post","board":"GENERAL","subject":"Meeting","text":"Club evening"}`)
+ post(`{"action":"info","text":"Test station"}`)
+ post(`{"action":"news","text":"Test news"}`)
+ items,_:=store.List()
+ posts,_:=store.Posts()
+ if len(items)!=1 || len(posts)!=1 {t.Fatal(items,posts)}
+ post(fmt.Sprintf(`{"action":"post","id":%q,"board":"GENERAL","subject":"Updated","text":"Updated club evening"}`,posts[0].ID))
+ peer:=bbs.NewSession(store,"TEST-2")
+ if reply,_:=peer.Handle("BBS");reply!="BBS OK WELCOME NEWS: Test news | HELP for menu" {t.Fatal(reply)}
+ if reply,_:=peer.Handle("READ "+items[0].ID);reply!="BBS OK READ Reply online" {t.Fatal(reply)}
+ if reply,_:=peer.Handle("BREAD "+posts[0].ID);reply!="BBS OK BREAD Updated club evening" {t.Fatal(reply)}
+ post(fmt.Sprintf(`{"action":"delete-post","id":%q}`,posts[0].ID))
+ post(fmt.Sprintf(`{"action":"delete-item","id":%q}`,items[0].ID))
 }

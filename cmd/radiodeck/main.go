@@ -32,7 +32,7 @@ func handler(c *station.Station, nodes *network.Manager, stores ...*bbs.Store) h
 	mux := http.NewServeMux()
  var store *bbs.Store
  if len(stores)>0 {store=stores[0]}
- mux.HandleFunc("/api/mailbox",mailboxHandler(store))
+ mux.HandleFunc("/api/mailbox",mailboxHandler(store, func() string {return c.Snapshot().MYCALL}))
 	mux.Handle("/api/network", networkHandler(nodes))
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {

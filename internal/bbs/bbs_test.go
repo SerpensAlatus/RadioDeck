@@ -17,7 +17,13 @@ func TestMailboxAndUpload(t *testing.T) {
  for _,line:=range []string{"hello","BBS OK END saved","BBS ERR unknown command; BBS HELP","BBS RadioDeck: MAIL <text>"} {
   if _,ok:=session.Handle(line);ok {t.Fatalf("non-command consumed: %q",line)}
  }
- check("BBS MAIL Hello station","BBS OK MAIL saved")
+ check("BBS MAIL Hello station","BBS ERR use MAIL or MAIL <recipient>")
+ check("BBS MAIL","BBS OK MAIL To (callsign):")
+ check("DG2GSV","BBS OK MAIL Subject:")
+ check("Test","BBS OK MAIL Enter text; /EX to save, /ABORT to cancel (200 chars total)")
+ check("Hello station","BBS OK MAIL 13/200 chars; /EX to save, /ABORT to cancel")
+ if items,err:=store.List();err!=nil || len(items)!=0 {t.Fatal(items,err)}
+ check("/EX","BBS OK MAIL saved")
  check("BBS PUT ../bad 3 abc","BBS ERR PUT name size sha256")
  check(fmt.Sprintf("BBS PUT test.txt 3 %x",sha256.Sum256([]byte("abc"))),"BBS OK PUT 0")
  check("BBS DATA 1 61","BBS ERR expected offset 0")
@@ -35,7 +41,7 @@ func TestMailboxAndUpload(t *testing.T) {
   if item.Name!="" {
    _,data,err:=reopened.ReadFile(item.ID)
    if err!=nil || string(data)!="abc" {t.Fatalf("%s %v",data,err)}
-  } else if item.From!="DG2GSV-4" || item.Text!="Hello station" {t.Fatal(item)}
+  } else if item.From!="DG2GSV-4" || item.To!="DG2GSV" || item.Subject!="Test" || item.Text!="Hello station" {t.Fatal(item)}
  }
 }
 func TestAbortAndIsolation(t *testing.T) {
@@ -54,15 +60,59 @@ func TestInteractivePublicBulletin(t *testing.T) {
  if err:=store.Publish("Club test tonight");err!=nil {t.Fatal(err)}
  peer:=NewSession(store,"TEST-1")
  if _,ok:=peer.Handle("PING");ok {t.Fatal("ordinary chat interpreted")}
- if menu,ok:=peer.Handle("BBS");!ok || menu=="" {t.Fatal(menu)}
+ if menu,ok:=peer.Handle("BBS");!ok || menu!="BBS OK WELCOME NEWS: Club test tonight | HELP for menu" {t.Fatal(menu)}
  for _,tc:=range []struct{command,want string}{
   {"PING","BBS OK PONG"},
   {"NEWS","BBS OK NEWS Club test tonight"},
-  {"MAIL Hello","BBS OK MAIL saved"},
+  {"MAIL TEST-2","BBS OK MAIL Subject:"},
+  {"Subject","BBS OK MAIL Enter text; /EX to save, /ABORT to cancel (200 chars total)"},
+  {"Hello","BBS OK MAIL 5/200 chars; /EX to save, /ABORT to cancel"},
+  {"/EX","BBS OK MAIL saved"},
   {"QUIT","BBS OK QUIT; back to chat"},
  } {
   if answer,ok:=peer.Handle(tc.command);!ok || answer!=tc.want {t.Fatal(tc.command,answer)}
  }
  if _,ok:=peer.Handle("PING");ok {t.Fatal("BBS mode still active")}
  if got,_:=NewSession(store,"TEST-2").Handle("BBS NEWS");got!="BBS OK NEWS Club test tonight"{t.Fatal(got)}
+}
+
+func TestBoardsAndAddressedMail(t *testing.T) {
+ store,err:=Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ if err:=store.SaveMessage("TEST-1","TEST-2","Reply","Hello");err!=nil {t.Fatal(err)}
+ items,err:=store.List()
+ if err!=nil || len(items)!=1 {t.Fatal(items,err)}
+ id:=items[0].ID
+ if got,_:=NewSession(store,"TEST-3").Handle("BBS READ "+id);got!="BBS ERR message not found" {t.Fatal(got)}
+ if got,_:=NewSession(store,"TEST-2").Handle("BBS READ "+id);got!="BBS OK READ Hello" {t.Fatal(got)}
+ if err:=store.SavePost(Post{Board:"GENERAL",Subject:"Meeting",Text:"Club evening"});err!=nil {t.Fatal(err)}
+ posts,err:=store.Posts()
+ if err!=nil || len(posts)!=1 {t.Fatal(posts,err)}
+ peer:=NewSession(store,"TEST-3")
+ if got,_:=peer.Handle("BBS BOARDS");got!="BBS OK BOARDS 1/1 GENERAL" {t.Fatal(got)}
+ if got,_:=peer.Handle("BBS BREAD "+posts[0].ID);got!="BBS OK BREAD Club evening" {t.Fatal(got)}
+ if err:=store.PublishInfo("Test station");err!=nil {t.Fatal(err)}
+ if got,_:=peer.Handle("BBS INFO");got!="BBS OK INFO Test station" {t.Fatal(got)}
+ if err:=store.DeletePost(posts[0].ID);err!=nil {t.Fatal(err)}
+ if got,_:=peer.Handle("BBS BOARDS");got!="BBS OK BOARDS no public boards" {t.Fatal(got)}
+ if err:=store.DeleteItem(id);err!=nil {t.Fatal(err)}
+ if records,_:=store.List();len(records)!=0 {t.Fatal(records)}
+}
+
+func TestDirectFileOutsideBBS(t *testing.T) {
+ store,err:=Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ peer:=NewSession(store,"TEST-1")
+ for _,tc:=range []struct{command,want string}{
+  {fmt.Sprintf("FILE PUT test.png 3 %x",sha256.Sum256([]byte("abc"))),"FILE OK PUT 0"},
+  {"BBS DATA 0 616263","BBS ERR no upload or invalid DATA"},
+  {"FILE DATA 0 616263","FILE OK DATA 3"},
+  {"FILE END","FILE OK END saved"},
+ } {
+  if got,ok:=peer.Handle(tc.command);!ok || got!=tc.want {t.Fatal(tc.command,got)}
+ }
+ if _,ok:=peer.Handle("ordinary chat");ok {t.Fatal("direct transfer entered BBS mode")}
+ if _,ok:=peer.Handle("FILE OK END saved");ok {t.Fatal("reply loop")}
+ items,err:=store.List()
+ if err!=nil || len(items)!=1 || items[0].Name!="test.png" {t.Fatal(items,err)}
 }

@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="style.css">
   <script defer src="app.js"></script>
   <script defer src="network.js"></script>
+  <script defer src="bbs.js"></script>
 </head>
 <body>
 <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -32,6 +33,7 @@
   <h1><svg class="logo"><use href="#radio"/></svg><span>Radio<span>Deck</span></span></h1>
   <nav aria-label="Ansicht">
     <button id="stationTab" class="active" aria-pressed="true" aria-controls="stationView"><svg><use href="#radio"/></svg>Cockpit</button>
+    <button id="bbsTab" aria-pressed="false" aria-controls="bbsView"><svg><use href="#console"/></svg>BBS</button>
     <button id="networkTab" aria-pressed="false" aria-controls="networkView"><svg><use href="#network"/></svg>Network</button>
   </nav>
   <div class="indicators">
@@ -154,6 +156,8 @@
             <button id="sendButton" disabled>Senden</button>
           </form>
           <p class="muted" id="driverHelp"></p>
+          <div class="row"><input id="directFile" type="file" aria-label="Direkte Datei auswählen"><button id="directUpload" type="button">Datei direkt senden</button></div>
+          <p class="muted" id="directProgress" role="status"></p>
           <details id="bbsTools">
             <summary>Mailbox &amp; Dateien</summary>
             <p class="muted" id="bbsAvailability"></p>
@@ -163,7 +167,7 @@
               <button id="bbsPing" type="button">Ping</button>
               <button id="bbsNews" type="button">News</button>
               <button id="bbsQuit" type="button">BBS schließen</button>
-              <button id="bbsMail" type="button">Nachricht an BBS</button>
+              <button id="bbsMail" type="button">Neue Nachricht</button>
               <input id="bbsFile" type="file" aria-label="Datei auswählen">
               <button id="bbsUpload" type="button">Datei an BBS senden</button>
             </div>
@@ -175,6 +179,11 @@
               <button id="bbsPublish" type="button">Veröffentlichen</button>
             </div>
             <p class="muted" id="bbsBulletinStatus" role="status"></p>
+            <div class="row">
+              <input id="bbsStationInfo" maxlength="200" placeholder="Oeffentliche Stationsbeschreibung (INFO)" aria-label="Stationsbeschreibung">
+              <button id="bbsPublishInfo" type="button">INFO speichern</button>
+            </div>
+            <p class="muted" id="bbsInfoStatus" role="status"></p>
           </details>
         </div>
         <div class="monitorFoot">
@@ -213,6 +222,63 @@
     <p id="standaloneHelp" hidden>STANDALONE ermöglicht konfigurierte autonome Funkfunktionen.</p>
     <small>MailDrop ist nicht angebunden. Nachrichten und Einstellungen bleiben unverändert.</small>
   </dialog>
+  <section id="bbsView" hidden aria-label="BBS-Verwaltung" class="bbs-console">
+    <div class="bbs-head">
+      <div><div class="bbs-kicker"><span class="bbs-dot"></span> RADIODECK // SYSOP</div><h2>Packet Mail Center</h2><p id="bbsAdminStatus" role="status">Mailbox laden …</p></div>
+      <button id="bbsAdminRefresh" type="button">↻ Aktualisieren</button>
+    </div>
+    <div class="bbs-metrics">
+      <div><small>Nachrichten</small><strong id="bbsMailCount">—</strong></div>
+      <div><small>Boards</small><strong id="bbsBoardCount">—</strong></div>
+      <div><small>Bulletins</small><strong id="bbsPostCount">—</strong></div>
+      <div><small>Dateien</small><strong id="bbsFileCount">—</strong></div>
+    </div>
+    <div class="bbs-layout">
+      <aside class="bbs-nav" aria-label="BBS-Bereiche">
+        <button data-bbs-pane="mail" id="bbsPaneMail" class="active" type="button">Postfach</button>
+        <button data-bbs-pane="boards" id="bbsPaneBoards" type="button">Öffentliche Boards</button>
+        <button data-bbs-pane="station" id="bbsPaneStation" type="button">Stationsprofil &amp; NEWS</button>
+        <small>SYSOP-Zugriff · lokal</small>
+      </aside>
+      <div class="bbs-content">
+        <section id="bbsAdminMail" class="bbs-pane" aria-label="Postfach">
+          <div class="top"><h2>Postfach</h2><button id="bbsNewMail" type="button" class="bbs-primary">+ Neue Nachricht</button></div>
+          <form id="bbsCompose" class="bbs-form" hidden>
+            <label>Empfänger<input id="bbsTo" maxlength="9" placeholder="Rufzeichen" required></label>
+            <label>Betreff<input id="bbsSubject" maxlength="60" required></label>
+            <label>Nachricht<textarea id="bbsMessage" maxlength="200" rows="4" required></textarea></label>
+            <small>Wird lokal für den Empfänger gespeichert. Keine automatische Funkverbindung.</small>
+            <div class="row"><button class="bbs-primary">Speichern</button><button type="button" id="bbsCancelMail">Abbrechen</button></div>
+          </form>
+          <div id="bbsAdminItems" class="bbs-records"></div>
+        </section>
+        <section id="bbsAdminBoards" class="bbs-pane" hidden aria-label="Öffentliche Boards">
+          <div class="top"><h2>Öffentliche Boards</h2><button id="bbsNewPost" type="button" class="bbs-primary">+ Bulletin erstellen</button></div>
+          <div class="row"><label>Board auswählen <select id="bbsBoardFilter"><option value="">Alle Boards</option></select></label></div>
+          <form class="bbs-form" id="bbsPostForm" hidden>
+            <label>Board<input id="bbsPostBoard" maxlength="16" placeholder="GENERAL" required></label>
+            <label>Betreff<input id="bbsPostSubject" maxlength="60" required></label>
+            <label>Öffentlicher Beitrag<textarea id="bbsPostText" maxlength="200" rows="4" required></textarea></label>
+            <small>Neue Board-Namen werden mit ihrem ersten Bulletin angelegt. Alle Funkstationen können veröffentlichte Beiträge lesen.</small>
+            <div class="row"><button class="bbs-primary">Veröffentlichen</button><button type="button" id="bbsCancelPost">Abbrechen</button></div>
+          </form>
+          <div id="bbsAdminPosts" class="bbs-records"></div>
+        </section>
+        <section id="bbsAdminStation" class="bbs-pane" hidden aria-label="Stationsprofil und News">
+          <h2>Stationsprofil</h2>
+          <form class="bbs-form" id="bbsAdminInfoForm">
+            <label>INFO · öffentliche Stationsbeschreibung<textarea id="bbsAdminInfo" maxlength="200" rows="4"></textarea></label>
+            <button class="bbs-primary">INFO speichern</button>
+          </form>
+          <form class="bbs-form bbs-news-form" id="bbsAdminNewsForm">
+            <label>NEWS · Begrüßungsmeldung<textarea id="bbsAdminNews" maxlength="200" rows="4"></textarea></label>
+            <small>Wird beim Öffnen der BBS automatisch angezeigt. Leer speichern, um die Meldung zu entfernen.</small>
+            <button class="bbs-primary">NEWS veröffentlichen</button>
+          </form>
+        </section>
+      </div>
+    </div>
+  </section>
   <section id="networkView" hidden aria-label="Network">
     <div class="top">
       <div>
