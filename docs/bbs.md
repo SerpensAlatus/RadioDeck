@@ -35,3 +35,23 @@ are future work. There is no remote reading of received personal mail.
 Application replies (`BBS OK ...`) acknowledge the relevant BBS operation,
 unlike a TNC's acceptance of outbound data. No automatic retry is attempted
 if a response is missing. Test on a controlled station before unattended use.
+
+## Interactive use from an ordinary packet terminal
+
+Connect to the configured station and send `BBS` to enter the menu. The
+following commands can then be entered without the BBS prefix, one per
+frame, until `QUIT` returns the connection to normal chat:
+
+| Command | Result |
+| --- | --- |
+| HELP | Display available commands |
+| PING | Receive an application-level PONG |
+| INFO | Read BBS protocol capabilities |
+| NEWS | Read the station operator's explicitly public bulletin |
+| MAIL Hello | Leave a message in the station's local inbox |
+| QUIT | Leave BBS mode (the AX.25 link stays connected) |
+
+The browser's local mailbox panel lets the station operator publish a short
+public bulletin for NEWS. It is not a private message and is readable by
+any connected peer. Only the local browser can change it; RF commands cannot
+modify settings, invoke programs or control station hardware.

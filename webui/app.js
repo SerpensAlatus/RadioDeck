@@ -52,7 +52,7 @@ $('confirmHardwareSwitch').onclick = () => action('hardware', selection().id, tr
 function controls() {
   if (offline) {
     for (const id of [...Object.keys(modes), 'normal','emergency','connect','disconnect','sendButton','applyHardware','confirmSwitch','confirmHardwareSwitch','hardware','plate']) $(id).disabled = true;
-    $('bbsHelp').disabled = $('bbsMail').disabled = $('bbsUpload').disabled = true;
+    for (const id of ['bbsHelp','bbsMail','bbsUpload','bbsInfo','bbsPing','bbsNews','bbsQuit']) $(id).disabled = true;
     return;
   }
   $('channel').disabled = false;
@@ -98,7 +98,7 @@ function controls() {
     $('disconnect').disabled ||= !ch.state || ch.state === 'S01';
     $('sendButton').disabled ||= !ch.connected || ch.peer.toUpperCase() !== target;
   }
-  $('bbsHelp').disabled = $('bbsMail').disabled = $('bbsUpload').disabled = $('sendButton').disabled || !state.hardware.capabilities?.file_transfer || !state.channels[+$('channel').value].connected || bbsUploading;
+  for (const id of ['bbsHelp','bbsMail','bbsUpload','bbsInfo','bbsPing','bbsNews','bbsQuit']) $(id).disabled = $('sendButton').disabled || !state.hardware.capabilities?.file_transfer || !state.channels[+$('channel').value].connected || bbsUploading;
   $('normal').disabled = $('emergency').disabled = busy;
 }
 
@@ -543,6 +543,20 @@ $('send').onsubmit = async e => {
 // are required before advancing; a TNC queue ACK alone is not delivery.
 let bbsUploading = false;
 $('bbsHelp').onclick = () => action('send', 'BBS');
+$('bbsInfo').onclick = () => action('send', 'BBS INFO');
+$('bbsPing').onclick = () => action('send', 'BBS PING');
+$('bbsNews').onclick = () => action('send', 'BBS NEWS');
+$('bbsQuit').onclick = () => action('send', 'BBS QUIT');
+$('bbsPublish').onclick = async () => {
+  const text = $('bbsBulletin').value.trim(), status = $('bbsBulletinStatus');
+  if (text.length > 200 || !/^[ -~]*$/.test(text)) { status.textContent = 'Maximal 200 ASCII-Zeichen.'; return; }
+  if (!window.confirm('Öffentliche Stationsmeldung für alle Funk-Gegenstationen ändern?')) return;
+  try {
+    const response = await fetch('/api/mailbox?bulletin=1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+    if (!response.ok) throw new Error(await response.text());
+    status.textContent = 'Öffentliche Stationsmeldung gespeichert.';
+  } catch(e) {status.textContent = e.message;}
+};
 $('bbsMail').onclick = async () => {
   const message = $('message').value.trim();
   if (!message || message.length > 200 || !/^[ -~]+$/.test(message)) {
@@ -559,6 +573,8 @@ $('bbsRefresh').onclick = async () => {
     const response = await fetch('/api/mailbox', {cache:'no-store'});
     if (!response.ok) throw new Error(response.status === 404 ? 'Lokale Mailbox nicht aktiviert.' : 'Mailbox nicht verfügbar.');
     const items = await response.json();
+    const bulletin = await fetch('/api/mailbox?bulletin=1',{cache:'no-store'});
+    if (bulletin.ok) $('bbsBulletin').value = (await bulletin.json()).text || '';
     box.replaceChildren(...items.map(item => {
       const row = part('div', '', 'row');
       row.append(part('span', item.from + ' · ' + new Date(item.time).toLocaleString()));

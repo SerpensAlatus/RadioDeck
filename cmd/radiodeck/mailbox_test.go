@@ -1,0 +1,66 @@
+package main
+
+import (
+ "crypto/sha256"
+ "encoding/json"
+ "fmt"
+ "net/http/httptest"
+ "strings"
+ "testing"
+
+ "radiodeck/internal/bbs"
+)
+
+func TestMailboxHTTP(t *testing.T) {
+ store,err:=bbs.Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ s:=bbs.NewSession(store,"TEST-1")
+ for _, command:=range []string{"BBS MAIL Hello station",fmt.Sprintf("BBS PUT demo.txt 3 %x",sha256.Sum256([]byte("abc"))),"BBS DATA 0 616263","BBS END"} {
+  reply,ok:=s.Handle(command)
+  if !ok || !strings.HasPrefix(reply,"BBS OK "){ t.Fatalf("%s: %s",command,reply) }
+ }
+ h:=mailboxHandler(store)
+ get:=func(url,addr string)*httptest.ResponseRecorder {
+  t.Helper()
+  r:=httptest.NewRequest("GET",url,nil)
+  r.RemoteAddr=addr
+  w:=httptest.NewRecorder()
+  h.ServeHTTP(w,r)
+  return w
+ }
+ w:=get("http://127.0.0.1/api/mailbox","127.0.0.1:1234")
+ if w.Code!=200 {t.Fatal(w.Code,w.Body.String())}
+ var records []bbs.Item
+ if err:=json.Unmarshal(w.Body.Bytes(),&records);err!=nil || len(records)!=2 {t.Fatal(err,records)}
+ for _,item:=range records {
+  if item.Name!="" {
+   file:=get("http://127.0.0.1/api/mailbox?file="+item.ID,"127.0.0.1:1234")
+   if file.Code!=200 || file.Body.String()!="abc" || !strings.Contains(file.Header().Get("Content-Disposition"),"attachment") {
+    t.Fatal(file.Code,file.Body.String(),file.Header())
+   }
+  }
+ }
+ for _,tc:=range []struct{url,addr string}{
+  {"http://127.0.0.1/api/mailbox","192.0.2.1:1234"},
+  {"http://example.invalid/api/mailbox","127.0.0.1:1234"},
+ } {if w:=get(tc.url,tc.addr);w.Code!=403 {t.Fatal(w.Code)}}
+ if w:=get("http://127.0.0.1/api/mailbox?file=../secret","127.0.0.1:1234");w.Code!=404 {t.Fatal(w.Code)}
+}
+
+func TestPublishBulletinOnlyFromLocalOrigin(t *testing.T) {
+ store,err:=bbs.Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ h:=mailboxHandler(store)
+ post:=func(origin string)*httptest.ResponseRecorder {
+  r:=httptest.NewRequest("POST","http://127.0.0.1/api/mailbox?bulletin=1",strings.NewReader(`{"text":"RadioDeck test bulletin"}`))
+  r.RemoteAddr="127.0.0.1:1234"
+  r.Header.Set("Content-Type","application/json")
+  r.Header.Set("Origin",origin)
+  w:=httptest.NewRecorder()
+  h.ServeHTTP(w,r)
+  return w
+ }
+ if w:=post("http://example.invalid");w.Code!=403 {t.Fatal(w.Code)}
+ if w:=post("http://127.0.0.1");w.Code!=204 {t.Fatal(w.Code,w.Body.String())}
+ if reply,_:=bbs.NewSession(store,"TEST-1").Handle("BBS NEWS");reply!="BBS OK NEWS RadioDeck test bulletin" {t.Fatal(reply)}
+}

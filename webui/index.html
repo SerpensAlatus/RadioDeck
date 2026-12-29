@@ -159,6 +159,10 @@
             <p class="muted" id="bbsAvailability"></p>
             <div class="row">
               <button id="bbsHelp" type="button">BBS öffnen</button>
+              <button id="bbsInfo" type="button">Info</button>
+              <button id="bbsPing" type="button">Ping</button>
+              <button id="bbsNews" type="button">News</button>
+              <button id="bbsQuit" type="button">BBS schließen</button>
               <button id="bbsMail" type="button">Nachricht an BBS</button>
               <input id="bbsFile" type="file" aria-label="Datei auswählen">
               <button id="bbsUpload" type="button">Datei an BBS senden</button>
@@ -166,6 +170,11 @@
             <p class="muted" id="bbsProgress" role="status"></p>
             <div class="row"><button id="bbsRefresh" type="button">Lokale Mailbox aktualisieren</button></div>
             <div id="bbsInbox" aria-live="polite"></div>
+            <div class="row">
+              <input id="bbsBulletin" maxlength="200" placeholder="Öffentliche Stationsmeldung (ASCII)" aria-label="Öffentliche Stationsmeldung">
+              <button id="bbsPublish" type="button">Veröffentlichen</button>
+            </div>
+            <p class="muted" id="bbsBulletinStatus" role="status"></p>
           </details>
         </div>
         <div class="monitorFoot">

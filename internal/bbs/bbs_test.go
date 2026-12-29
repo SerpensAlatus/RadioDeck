@@ -47,3 +47,22 @@ func TestAbortAndIsolation(t *testing.T) {
  if got,_:=a.Handle("BBS END");got!="BBS ERR no upload" {t.Fatal(got)}
  if items,_:=store.List();len(items)!=0 {t.Fatal(items)}
 }
+
+func TestInteractivePublicBulletin(t *testing.T) {
+ store,err:=Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ if err:=store.Publish("Club test tonight");err!=nil {t.Fatal(err)}
+ peer:=NewSession(store,"TEST-1")
+ if _,ok:=peer.Handle("PING");ok {t.Fatal("ordinary chat interpreted")}
+ if menu,ok:=peer.Handle("BBS");!ok || menu=="" {t.Fatal(menu)}
+ for _,tc:=range []struct{command,want string}{
+  {"PING","BBS OK PONG"},
+  {"NEWS","BBS OK NEWS Club test tonight"},
+  {"MAIL Hello","BBS OK MAIL saved"},
+  {"QUIT","BBS OK QUIT; back to chat"},
+ } {
+  if answer,ok:=peer.Handle(tc.command);!ok || answer!=tc.want {t.Fatal(tc.command,answer)}
+ }
+ if _,ok:=peer.Handle("PING");ok {t.Fatal("BBS mode still active")}
+ if got,_:=NewSession(store,"TEST-2").Handle("BBS NEWS");got!="BBS OK NEWS Club test tonight"{t.Fatal(got)}
+}

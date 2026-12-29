@@ -102,10 +102,26 @@ func mailboxHandler(store *bbs.Store) http.HandlerFunc {
   if h,_,e:=net.SplitHostPort(requestHost);e==nil {requestHost=h}
   requestIP:=net.ParseIP(strings.Trim(requestHost,"[]"))
   if !strings.EqualFold(requestHost,"localhost") && (requestIP==nil || !requestIP.IsLoopback()) {http.Error(w,"loopback host only",403);return}
-  if r.Method!="GET" {http.Error(w,"method",405);return}
   w.Header().Set("Cache-Control","no-store")
   w.Header().Set("X-Content-Type-Options","nosniff")
   if store==nil {http.Error(w,"mailbox disabled",404);return}
+  if r.URL.Query().Get("bulletin")=="1" {
+   switch r.Method {
+   case "GET":
+    text,err:=store.Bulletin()
+    if err!=nil {http.Error(w,"bulletin unavailable",500);return}
+    w.Header().Set("Content-Type","application/json")
+    json.NewEncoder(w).Encode(map[string]string{"text":text})
+   case "POST":
+    var v struct {Text string `json:"text"`}
+    if !readAction(w,r,&v) {return}
+    if err:=store.Publish(v.Text);err!=nil {http.Error(w,err.Error(),400);return}
+    w.WriteHeader(204)
+   default: http.Error(w,"method",405)
+   }
+   return
+  }
+  if r.Method!="GET" {http.Error(w,"method",405);return}
   if id:=r.URL.Query().Get("file");id!="" {
    item,data,err:=store.ReadFile(id)
    if err!=nil {http.NotFound(w,r);return}
