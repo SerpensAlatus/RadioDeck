@@ -394,3 +394,18 @@ dialog button+button{margin-top:6px}
 #callCell.critical{color:#ff8574}
 #callCell strong{text-shadow:0 0 8px currentColor}
 .bbs-record-main p{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.bbs-board-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:12px 0 18px}
+.bbs-board-card{min-width:0;border:1px solid var(--crt-line);border-radius:8px;background:#101b15;padding:12px;display:grid;gap:12px}
+.bbs-board-card.selected{border-color:var(--phosphor);background:#193022}
+.bbs-console .bbs-board-open{display:grid;gap:6px;border:0;background:transparent;text-align:left;padding:0;color:var(--phosphor);font-size:20px;font-weight:700;overflow-wrap:anywhere}
+.bbs-board-open small{font-size:12px;color:#a6c1af;font-weight:400}
+.bbs-board-actions{display:flex;flex-wrap:wrap;gap:7px}
+.bbs-board-actions button{flex:1;min-height:32px;padding:4px 8px}
+.bbs-board-toolbar{border-top:1px solid var(--crt-line);padding-top:14px;align-items:end;gap:12px}
+.bbs-board-toolbar label{display:grid;gap:6px;flex:1;min-width:145px;font-size:12px;color:#a8c9b2}
+.bbs-feedback:empty{display:none}
+.bbs-feedback{margin:8px 0;padding:10px 12px;border:1px solid #446552;border-radius:5px;font-size:13px;overflow-wrap:anywhere;background:#102419;color:#b1d6bd}
+.bbs-feedback.success{color:#a1ffc2;border-color:#50986a}
+.bbs-feedback.error{color:#ffd2c6;border-color:#a45e50;background:#3a201c}
+.bbs-feedback.pending{color:#ffe2a2;border-color:#89723b}

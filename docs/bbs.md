@@ -50,7 +50,7 @@ frame, until `QUIT` returns the connection to normal chat:
 | NEWS | Read the station operator's explicitly public bulletin |
 | MAIL | Compose an addressed message; only /EX saves it |
 | LIST [number] | List addressed mail for the connected callsign, one entry at a time |
-| READ id | Read the addressed message by ID |
+| READ id [page] | Read the addressed message by ID, optionally page by page |
 | BOARDS [number] | List public board names |
 | BOARD name [number] | List posts on a board |
 | BREAD id [page] | Read a public post; long posts are returned in numbered pages |
@@ -67,13 +67,12 @@ modify settings, invoke programs or control station hardware.
 Select the **BBS** tab to manage messages, received files, public boards,
 INFO and NEWS. The browser can compose an offline message for a callsign,
 reply to an existing message, remove stored records, and publish, edit or
-remove public posts. A board is created by publishing its first post.
-The last post's removal removes that board from the public index.
+remove public posts. Create named boards independently, including empty boards. Deleting the final post leaves its board intact. Only empty boards can be deleted. Existing posts automatically migrate into the catalog.
 
 NEWS appears immediately when a connected peer opens the BBS using BBS;
 HELP shows the menu. It does not automatically transmit at AX.25 connect.
 INFO and NEWS currently support 200 printable ASCII
-characters; subjects are limited to 60. The station operator should not
+characters. Mail and public post subjects support 100 characters; both bodies support 4096 characters. The station operator should not
 publish personal or sensitive information. There is no automatic forwarding
 and no authentication of callsign ownership.
 
@@ -88,4 +87,4 @@ a file. The 16 KiB limit still applies and no automatic image preview is
 provided. Stored direct files are available to the receiver in the SYSOP
 console. This is not a YAPP implementation.
 
-Public posts support up to 4096 ASCII bytes, with German umlauts transliterated. Long posts use numbered BREAD pages (each reply fits a frame). The LCD alternates MYCALL with unread mail, files and station alarms. The sysop can mark individual entries as read; read state persists on disk. Weather alerts are not connected yet.
+Public posts support up to 4096 Unicode characters locally, with German umlauts transliterated on RF readout and unsupported glyphs replaced by question marks. Long posts use numbered BREAD pages (each reply fits a frame). The LCD alternates MYCALL with unread mail, files and station alarms. The sysop can mark individual entries as read; read state persists on disk. Weather alerts are not connected yet.

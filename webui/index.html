@@ -245,22 +245,33 @@
           <div class="top"><h2>Postfach</h2><button id="bbsNewMail" type="button" class="bbs-primary">+ Neue Nachricht</button></div>
           <form id="bbsCompose" class="bbs-form" hidden>
             <label>Empfänger<input id="bbsTo" maxlength="9" placeholder="Rufzeichen" required></label>
-            <label>Betreff<input id="bbsSubject" maxlength="60" required></label>
-            <label>Nachricht<textarea id="bbsMessage" maxlength="200" rows="4" required></textarea></label>
-            <small>Wird lokal für den Empfänger gespeichert. Keine automatische Funkverbindung.</small>
-            <div class="row"><button class="bbs-primary">Speichern</button><button type="button" id="bbsCancelMail">Abbrechen</button></div>
+            <label>Betreff<input id="bbsSubject" maxlength="100" required></label>
+            <label>Nachricht<textarea id="bbsMessage" maxlength="4096" rows="8" required></textarea></label>
+            <small>Bis zu 4096 Zeichen Nachricht und 100 Zeichen Betreff. Wird lokal für den Empfänger gespeichert.</small>
+            <div class="row"><button id="bbsSaveMail" class="bbs-primary">Speichern</button><button type="button" id="bbsCancelMail">Abbrechen</button></div>
+            <p id="bbsMailFeedback" class="bbs-feedback" role="status"></p>
           </form>
+          <p id="bbsMailStatus" class="bbs-feedback" role="status"></p>
           <div id="bbsAdminItems" class="bbs-records"></div>
         </section>
         <section id="bbsAdminBoards" class="bbs-pane" hidden aria-label="Öffentliche Boards">
-          <div class="top"><h2>Öffentliche Boards</h2><button id="bbsNewPost" type="button" class="bbs-primary">+ Bulletin erstellen</button></div>
-          <div class="row"><label>Board auswählen <select id="bbsBoardFilter"><option value="">Alle Boards</option></select></label></div>
+          <div class="top"><h2>Öffentliche Boards</h2><button id="bbsNewBoard" type="button" class="bbs-primary">+ Board erstellen</button></div>
+          <p id="bbsBoardFeedback" class="bbs-feedback" role="status"></p>
+          <form id="bbsBoardForm" class="bbs-form" hidden>
+            <label>Boardname<input id="bbsBoardName" maxlength="16" placeholder="ALL" required></label>
+            <small>1–16 Zeichen: A–Z, 0–9, Bindestrich, Unterstrich.</small>
+            <div class="row"><button id="bbsSaveBoard" class="bbs-primary">Board speichern</button><button type="button" id="bbsCancelBoard">Abbrechen</button></div>
+            <p id="bbsBoardFormFeedback" class="bbs-feedback" role="status"></p>
+          </form>
+          <div id="bbsBoardCards" class="bbs-board-grid"></div>
+          <div class="top bbs-board-toolbar"><label>Board auswählen <select id="bbsBoardFilter"><option value="">Alle Boards</option></select></label><button id="bbsNewPost" type="button" class="bbs-primary">+ Bulletin erstellen</button></div>
           <form class="bbs-form" id="bbsPostForm" hidden>
-            <label>Board<input id="bbsPostBoard" maxlength="16" placeholder="GENERAL" required></label>
-            <label>Betreff<input id="bbsPostSubject" maxlength="60" required></label>
+            <label>Board<select id="bbsPostBoard" required></select></label>
+            <label>Betreff<input id="bbsPostSubject" maxlength="100" required></label>
             <label>Öffentlicher Beitrag<textarea id="bbsPostText" maxlength="4096" rows="8" required></textarea></label>
-            <small>Bis zu 4096 Zeichen (ASCII, deutsche Umlaute werden umgeschrieben). Über Funk mit BREAD ID und optionaler Seitennummer lesbar.</small>
-            <div class="row"><button class="bbs-primary">Veröffentlichen</button><button type="button" id="bbsCancelPost">Abbrechen</button></div>
+            <small>Bis zu 4096 Zeichen. Umlaute bleiben im Web erhalten und werden über Funk umgeschrieben.</small>
+            <div class="row"><button id="bbsSavePost" class="bbs-primary">Veröffentlichen</button><button type="button" id="bbsCancelPost">Abbrechen</button></div>
+            <p id="bbsPostFeedback" class="bbs-feedback" role="status"></p>
           </form>
           <div id="bbsAdminPosts" class="bbs-records"></div>
         </section>

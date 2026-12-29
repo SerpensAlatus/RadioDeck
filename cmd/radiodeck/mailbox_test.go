@@ -118,3 +118,24 @@ func TestLongBulletinAndUnreadHTTP(t *testing.T) {
  if w:=request("POST","admin=1",fmt.Sprintf("{\"action\":\"seen\",\"id\":%q}",items[0].ID));w.Code!=204{t.Fatal(w.Code,w.Body.String())}
  check(0)
 }
+
+func TestBoardCatalogHTTP(t *testing.T) {
+ store,err:=bbs.Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ h:=mailboxHandler(store)
+ request:=func(method,body string)*httptest.ResponseRecorder {
+  r:=httptest.NewRequest(method,"http://127.0.0.1/api/mailbox?admin=1",strings.NewReader(body))
+  r.RemoteAddr="127.0.0.1:1234"
+  r.Header.Set("Content-Type","application/json")
+  w:=httptest.NewRecorder()
+  h.ServeHTTP(w,r)
+  return w
+ }
+ if w:=request("POST",`{"action":"create-board","board":"ALL"}`);w.Code!=204 {t.Fatal(w.Code,w.Body.String())}
+ if w:=request("POST",`{"action":"create-board","board":"XYZ"}`);w.Code!=204 {t.Fatal(w.Code,w.Body.String())}
+ if w:=request("POST",`{"action":"post","board":"ALL","subject":"Neue Benutzer – Grüße","text":"Willkommen!"}`);w.Code!=204 {t.Fatal(w.Code,w.Body.String())}
+ if w:=request("POST",`{"action":"delete-board","board":"ALL"}`);w.Code!=400 {t.Fatal(w.Code,w.Body.String())}
+ w:=request("GET","")
+ var snap struct {Boards []string `json:"boards"`;Posts []bbs.Post `json:"posts"`}
+ if w.Code!=200 || json.Unmarshal(w.Body.Bytes(),&snap)!=nil || strings.Join(snap.Boards,",")!="ALL,XYZ" || len(snap.Posts)!=1 {t.Fatal(w.Code,w.Body.String())}
+}

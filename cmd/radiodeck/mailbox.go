@@ -112,14 +112,14 @@ func mailboxHandler(store *bbs.Store, stationCall ...func() string) http.Handler
    if r.Method=="GET" {
     items,err:=store.List()
     if err!=nil {http.Error(w,"mailbox unavailable",500);return}
-    posts,err:=store.Posts()
+    boards,posts,err:=store.BoardSnapshot()
     if err!=nil {http.Error(w,"boards unavailable",500);return}
     info,err:=store.Info()
     if err!=nil {http.Error(w,"info unavailable",500);return}
     news,err:=store.Bulletin()
     if err!=nil {http.Error(w,"news unavailable",500);return}
     w.Header().Set("Content-Type","application/json")
-    json.NewEncoder(w).Encode(map[string]any{"items":items,"posts":posts,"info":info,"news":news})
+    json.NewEncoder(w).Encode(map[string]any{"items":items,"boards":boards,"posts":posts,"info":info,"news":news})
     return
    }
    if r.Method!="POST" {http.Error(w,"method",405);return}
@@ -136,6 +136,8 @@ func mailboxHandler(store *bbs.Store, stationCall ...func() string) http.Handler
    switch v.Action {
    case "post":
     err=store.SavePost(bbs.Post{ID:v.ID,Board:v.Board,Subject:v.Subject,Text:v.Text})
+   case "create-board": err=store.CreateBoard(v.Board)
+   case "delete-board": err=store.DeleteBoard(v.Board)
    case "delete-post": err=store.DeletePost(v.ID)
    case "delete-item": err=store.DeleteItem(v.ID)
    case "seen": err=store.MarkSeen(v.ID)

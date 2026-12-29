@@ -3,6 +3,8 @@ package bbs
 import (
  "crypto/sha256"
  "fmt"
+ "os"
+ "path/filepath"
  "strings"
  "testing"
 )
@@ -21,8 +23,8 @@ func TestMailboxAndUpload(t *testing.T) {
  check("BBS MAIL Hello station","BBS ERR use MAIL or MAIL <recipient>")
  check("BBS MAIL","BBS OK MAIL To (callsign):")
  check("DG2GSV","BBS OK MAIL Subject:")
- check("Test","BBS OK MAIL Enter text; /EX to save, /ABORT to cancel (200 chars total)")
- check("Hello station","BBS OK MAIL 13/200 chars; /EX to save, /ABORT to cancel")
+ check("Test","BBS OK MAIL Enter text; /EX to save, /ABORT to cancel (4096 chars total)")
+ check("Hello station","BBS OK MAIL 13/4096 chars; /EX to save, /ABORT to cancel")
  if items,err:=store.List();err!=nil || len(items)!=0 {t.Fatal(items,err)}
  check("/EX","BBS OK MAIL saved")
  check("BBS PUT ../bad 3 abc","BBS ERR PUT name size sha256")
@@ -66,8 +68,8 @@ func TestInteractivePublicBulletin(t *testing.T) {
   {"PING","BBS OK PONG"},
   {"NEWS","BBS OK NEWS Club test tonight"},
   {"MAIL TEST-2","BBS OK MAIL Subject:"},
-  {"Subject","BBS OK MAIL Enter text; /EX to save, /ABORT to cancel (200 chars total)"},
-  {"Hello","BBS OK MAIL 5/200 chars; /EX to save, /ABORT to cancel"},
+  {"Subject","BBS OK MAIL Enter text; /EX to save, /ABORT to cancel (4096 chars total)"},
+  {"Hello","BBS OK MAIL 5/4096 chars; /EX to save, /ABORT to cancel"},
   {"/EX","BBS OK MAIL saved"},
   {"QUIT","BBS OK QUIT; back to chat"},
  } {
@@ -95,7 +97,7 @@ func TestBoardsAndAddressedMail(t *testing.T) {
  if err:=store.PublishInfo("Test station");err!=nil {t.Fatal(err)}
  if got,_:=peer.Handle("BBS INFO");got!="BBS OK INFO Test station" {t.Fatal(got)}
  if err:=store.DeletePost(posts[0].ID);err!=nil {t.Fatal(err)}
- if got,_:=peer.Handle("BBS BOARDS");got!="BBS OK BOARDS no public boards" {t.Fatal(got)}
+ if got,_:=peer.Handle("BBS BOARDS");got!="BBS OK BOARDS 1/1 GENERAL" {t.Fatal(got)}
  if err:=store.DeleteItem(id);err!=nil {t.Fatal(err)}
  if records,_:=store.List();len(records)!=0 {t.Fatal(records)}
 }
@@ -152,4 +154,52 @@ func TestUnreadPersists(t *testing.T) {
  reopened,err:=Open(dir)
  if err!=nil {t.Fatal(err)}
  check(reopened,0,1)
+}
+
+func TestIndependentBoardsAndMigration(t *testing.T) {
+ dir:=t.TempDir()
+ // Existing alpha catalog format.
+ legacy:=`[{"id":"post-legacy","board":"OLD","subject":"Old","text":"Keep me"}]`
+ if err:=os.WriteFile(filepath.Join(dir,"boards.json"),[]byte(legacy),0600);err!=nil {t.Fatal(err)}
+ s,err:=Open(dir)
+ if err!=nil {t.Fatal(err)}
+ for _,name:=range []string{"all","XYZ"} {if err:=s.CreateBoard(name);err!=nil {t.Fatal(err)}}
+ if err:=s.CreateBoard("ALL");err==nil {t.Fatal("duplicate board")}
+ if err:=s.SavePost(Post{Board:"ALL",Subject:"Neue Benutzer – Grüße",Text:"Willkommen!\nFür alle Funkamateure."});err!=nil {t.Fatal(err)}
+ s,err=Open(dir)
+ if err!=nil {t.Fatal(err)}
+ names,posts,err:=s.BoardSnapshot()
+ if err!=nil || strings.Join(names,",")!="ALL,OLD,XYZ" || len(posts)!=2 || posts[0].ID!="post-legacy" || posts[1].Subject!="Neue Benutzer – Grüße" {t.Fatal(names,posts,err)}
+ if err:=s.DeleteBoard("ALL");err==nil {t.Fatal("nonempty board deleted")}
+ if err:=s.DeletePost(posts[1].ID);err!=nil {t.Fatal(err)}
+ peer:=NewSession(s,"TEST-1")
+ if r,_:=peer.Handle("BBS BOARD ALL");r!="BBS OK BOARD no articles" {t.Fatal(r)}
+ if r,_:=peer.Handle("BBS BOARDS 3");r!="BBS OK BOARDS 3/3 XYZ" {t.Fatal(r)}
+ if err:=s.DeleteBoard("ALL");err!=nil {t.Fatal(err)}
+ names,posts,err=s.BoardSnapshot()
+ if err!=nil || strings.Join(names,",")!="OLD,XYZ" || len(posts)!=1 {t.Fatal(names,posts,err)}
+}
+
+func TestLongPrivateMessagePaging(t *testing.T) {
+ store,err:=Open(t.TempDir())
+ if err!=nil {t.Fatal(err)}
+ subject:=strings.Repeat("S",100)
+ body:=strings.Repeat("0123456789",409)+"123456"
+ if err:=store.SaveOutgoingMessage("TEST","TEST-2",subject,body);err!=nil {t.Fatal(err)}
+ items,_:=store.List()
+ id:=items[0].ID
+ peer:=NewSession(store,"TEST-2")
+ if r,_:=peer.Handle("BBS LIST");!strings.HasSuffix(r,subject)||len(r)>240{t.Fatal(r)}
+ var got strings.Builder
+ for i:=1;i<=22;i++ {
+  answer,_:=peer.Handle(fmt.Sprintf("BBS READ %s %d",id,i))
+  prefix:=fmt.Sprintf("BBS OK READ %d/22 ",i)
+  if !strings.HasPrefix(answer,prefix)||len(answer)>240 {t.Fatal(answer)}
+  got.WriteString(strings.TrimPrefix(answer,prefix))
+ }
+ if got.String()!=body {t.Fatal("message body lost")}
+ if r,_:=NewSession(store,"TEST-3").Handle("BBS READ "+id+" 2");r!="BBS ERR message not found"{t.Fatal(r)}
+ if err:=store.SaveMessage("TEST","TEST-2","Grüße – Test","Hallo,\nfür dich.");err!=nil{t.Fatal(err)}
+ if err:=store.SaveMessage("TEST","TEST-2",strings.Repeat("x",101),"Test");err==nil{t.Fatal("oversized subject")}
+ if err:=store.SaveMessage("TEST","TEST-2","Test",strings.Repeat("x",4097));err==nil{t.Fatal("oversized body")}
 }

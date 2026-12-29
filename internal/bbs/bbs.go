@@ -174,7 +174,7 @@ func (s *Session) Handle(raw string) (string,bool) {
  for _,r := range line { if r<32 || r>126 { return "BBS ERR ASCII commands only",true } }
  args := strings.Fields(line)
  if len(args)==1 || (len(args)==2 && args[1]=="HELP") {
-  return "BBS RadioDeck: HELP | INFO | PING | NEWS | MAIL [call] | LIST [n] | READ <id> | BOARDS [n] | BOARD <name> [n] | BREAD <id> [page] | PUT <name> <size> <sha256> | DATA <offset> <hex> | END | ABORT | QUIT",true
+  return "BBS RadioDeck: HELP | INFO | PING | NEWS | MAIL [call] | LIST [n] | READ <id> [page] | BOARDS [n] | BOARD <name> [n] | BREAD <id> [page] | PUT <name> <size> <sha256> | DATA <offset> <hex> | END | ABORT | QUIT",true
  }
  if len(args)<2 {return "BBS ERR empty command",true}
  switch args[1] {
@@ -225,17 +225,19 @@ func (s *Session) Handle(raw string) (string,bool) {
   if len(addressed)==0 {return "BBS OK LIST no addressed messages",true}
   if n>len(addressed) {return "BBS ERR list number out of range",true}
   item:=addressed[n-1]
-  return fmt.Sprintf("BBS OK LIST %d/%d ID %s FROM %s SUBJECT %s",n,len(addressed),item.ID,item.From,item.Subject),true
+  return subjectReply(fmt.Sprintf("BBS OK LIST %d/%d ID %s FROM %s SUBJECT ",n,len(addressed),item.ID,item.From),item.Subject),true
  case "READ":
-  if len(args)!=3 {return "BBS ERR use READ <id>",true}
+  if len(args)<3 || len(args)>4 {return "BBS ERR use READ <id> [page]",true}
+  page:=1
+  if len(args)==4 {n,e:=strconv.Atoi(args[3]);if e!=nil || n<1 {return "BBS ERR invalid page",true};page=n}
   items,err:=s.store.List()
   if err!=nil {return "BBS ERR mailbox unavailable",true}
   for _,item:=range items {
-   if item.ID==args[2] && item.To==s.peer && item.Name=="" {return "BBS OK READ "+item.Text,true}
+   if item.ID==args[2] && item.To==s.peer && item.Name=="" {return textPage("READ",item.Text,page),true}
   }
   return "BBS ERR message not found",true
  case "BOARDS", "BOARD", "BREAD":
-  posts,err:=s.store.Posts()
+  names,posts,err:=s.store.BoardSnapshot()
   if err!=nil {return "BBS ERR boards unavailable",true}
   if args[1]=="BREAD" {
    if len(args)<3 || len(args)>4 {return "BBS ERR use BREAD <id> [page]",true}
@@ -248,19 +250,19 @@ func (s *Session) Handle(raw string) (string,bool) {
   if args[1]=="BOARDS" {
    if len(args)>3 {return "BBS ERR use BOARDS [number]",true}
    if len(args)==3 {index,err=strconv.Atoi(args[2])}
-   names:=boardNames(posts)
-   if len(names)==0 {return "BBS OK BOARDS no public boards",true}
+      if len(names)==0 {return "BBS OK BOARDS no public boards",true}
    if err!=nil || index<1 || index>len(names) {return "BBS ERR invalid board index",true}
    return fmt.Sprintf("BBS OK BOARDS %d/%d %s",index,len(names),names[index-1]),true
   }
   if len(args)<3 || len(args)>4 {return "BBS ERR use BOARD <name> [number]",true}
   if len(args)==4 {index,err=strconv.Atoi(args[3])}
+  if boardIndex(names,strings.ToUpper(args[2]))<0 {return "BBS ERR board not found",true}
   var matching []Post
   for _,post:=range posts {if post.Board==strings.ToUpper(args[2]) {matching=append(matching,post)}}
   if len(matching)==0 {return "BBS OK BOARD no articles",true}
   if err!=nil || index<1 || index>len(matching) {return "BBS ERR invalid article index",true}
   post:=matching[index-1]
-  return fmt.Sprintf("BBS OK BOARD %d/%d ID %s SUBJECT %s",index,len(matching),post.ID,post.Subject),true
+  return subjectReply(fmt.Sprintf("BBS OK BOARD %d/%d ID %s SUBJECT ",index,len(matching),post.ID),post.Subject),true
  case "PUT","DATA","END","ABORT":
   return s.handleUpload(args,&s.pending),true
  }
@@ -270,18 +272,24 @@ func (s *Session) Handle(raw string) (string,bool) {
 
 // Keep each reply within the 240-byte host-frame limit. Short legacy replies
 // retain their exact format; longer posts can be fetched a page at a time.
-func postPage(text string,page int) string {
- text=strings.ReplaceAll(text,"\n"," ")
+func subjectReply(prefix,subject string) string {
+ text:=radioText(subject)
+ if limit:=240-len(prefix);len(text)>limit {text=text[:limit-3]+"..."}
+ return prefix+text
+}
+func postPage(text string,page int) string {return textPage("BREAD",text,page)}
+func textPage(command,text string,page int) string {
+ text=radioText(text)
  const width=190
  if len(text)<=200 {
   if page!=1 {return "BBS ERR page out of range"}
-  return "BBS OK BREAD "+text
+  return "BBS OK "+command+" "+text
  }
  total:=(len(text)+width-1)/width
  if page<1 || page>total {return "BBS ERR page out of range"}
  start:=(page-1)*width
  end:=min(start+width,len(text))
- return fmt.Sprintf("BBS OK BREAD %d/%d %s",page,total,text[start:end])
+ return fmt.Sprintf("BBS OK %s %d/%d %s",command,page,total,text[start:end])
 }
 
 // compose is the per-link, in-memory mail editor. Only /EX commits a message.
@@ -303,6 +311,7 @@ func (s *Session) compose(line string) string {
   return "BBS OK MAIL saved"
  }
  if strings.HasPrefix(line,"BBS ") {return "BBS ERR complete draft with /EX or /ABORT"}
+ if len(line)>240 {return "BBS ERR line max 240 characters"}
  for _,r:=range line {if r<32 || r>126 {return "BBS ERR ASCII text only"}}
  d:=s.draft
  if d.to=="" {
@@ -312,15 +321,15 @@ func (s *Session) compose(line string) string {
   return "BBS OK MAIL Subject:"
  }
  if d.subject=="" {
-  if len(line)>60 {return "BBS ERR subject max 60 characters"}
+  if len(line)>MaxSubjectChars {return fmt.Sprintf("BBS ERR subject max %d characters",MaxSubjectChars)}
   d.subject=line
-  return "BBS OK MAIL Enter text; /EX to save, /ABORT to cancel (200 chars total)"
+  return fmt.Sprintf("BBS OK MAIL Enter text; /EX to save, /ABORT to cancel (%d chars total)",MaxMailChars)
  }
  body:=line
  if d.body!="" {body=d.body+" "+line}
- if len(body)>200 {return "BBS ERR message max 200 chars; /EX or /ABORT"}
+ if len(body)>MaxMailChars {return fmt.Sprintf("BBS ERR message max %d chars; /EX or /ABORT",MaxMailChars)}
  d.body=body
- return fmt.Sprintf("BBS OK MAIL %d/200 chars; /EX to save, /ABORT to cancel",len(body))
+ return fmt.Sprintf("BBS OK MAIL %d/%d chars; /EX to save, /ABORT to cancel",len(body),MaxMailChars)
 }
 
 
