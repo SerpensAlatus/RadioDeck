@@ -21,14 +21,18 @@ import (
 	"github.com/coder/websocket/wsjson"
 
 	"radiodeck/internal/core"
+ "radiodeck/internal/bbs"
 	"radiodeck/internal/nativeax25"
 	"radiodeck/internal/network"
 	"radiodeck/internal/station"
 	"radiodeck/webui"
 )
 
-func handler(c *station.Station, nodes *network.Manager) http.Handler {
+func handler(c *station.Station, nodes *network.Manager, stores ...*bbs.Store) http.Handler {
 	mux := http.NewServeMux()
+ var store *bbs.Store
+ if len(stores)>0 {store=stores[0]}
+ mux.HandleFunc("/api/mailbox",mailboxHandler(store, func() string {return c.Snapshot().MYCALL}))
 	mux.Handle("/api/network", networkHandler(nodes))
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
@@ -92,6 +96,9 @@ func handler(c *station.Station, nodes *network.Manager) http.Handler {
 	return mux
 }
 func readAction(w http.ResponseWriter, r *http.Request, v any) bool {
+ return readActionLimit(w,r,v,4096)
+}
+func readActionLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
 		http.Error(w, "application/json required", 415)
 		return false
@@ -103,7 +110,7 @@ func readAction(w http.ResponseWriter, r *http.Request, v any) bool {
 			return false
 		}
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(v); err != nil || decoder.Decode(new(any)) != io.EOF {
@@ -115,6 +122,8 @@ func readAction(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func main() {
 	var cfg config
+ var mailboxDir string
+ flag.StringVar(&mailboxDir,"bbs-dir","","Opt-in mailbox storage directory (native AX.25, private LAN or loopback)")
 	flag.BoolVar(&cfg.demo, "demo", false, "Nur Simulation mit virtuellem Packet-Verkehr und flüchtigem Testnetz")
 	flag.StringVar(&cfg.listen, "listen", "127.0.0.1:8080", "HTTP listen address")
 	flag.StringVar(&cfg.backend, "backend", "auto", "auto, simulation, pk232 oder digirig")
@@ -128,6 +137,14 @@ func main() {
 	flag.StringVar(&cfg.mycall, "mycall", "N0CALL", "Stationsrufzeichen")
 	cfg.net.flags()
 	flag.Parse()
+ if mailboxDir!="" {
+  if cfg.demo || !cfg.nativeTX || cfg.profile!="native-ax25" || !privateListen(cfg.listen) {
+   log.Fatal("-bbs-dir requires native AX.25, -native-tx and a private LAN or loopback listen address; unavailable in demo")
+  }
+  var err error
+  cfg.mailbox,err=bbs.Open(mailboxDir)
+  if err!=nil {log.Fatal(err)}
+ }
 	if err := serve(cfg); err != nil {
 		log.Fatal(err)
 	}
@@ -160,10 +177,16 @@ func serve(cfg config) error {
 	}
 	defer s.Close()
 	log.Printf("RadioDeck – DARCP %s: http://%s", core.Version, listener.Addr())
-	h := handler(s, nodes)
+	h := handler(s, nodes, cfg.mailbox)
 	if cfg.demo {
-		h = demoLAN(h)
-	}
+        h = demoLAN(h)
+    } else if cfg.profile == "native-ax25" && privateListen(cfg.listen) {
+        next := h
+        h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            if !privateRequest(r) { http.Error(w, "Private LAN only", 403); return }
+            next.ServeHTTP(w,r)
+        })
+    }
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	server := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
@@ -176,6 +199,20 @@ func serve(cfg config) error {
 		return nil
 	}
 	return err
+}
+
+// Bind station control to a concrete LAN or loopback IP, not a public interface.
+func privateIP(ip net.IP) bool { return ip != nil && (ip.IsLoopback() || ip.IsPrivate()) }
+func privateListen(addr string) bool {
+    host, _, err := net.SplitHostPort(addr)
+    return err == nil && privateIP(net.ParseIP(host))
+}
+func privateRequest(r *http.Request) bool {
+    host, _, err := net.SplitHostPort(r.RemoteAddr)
+    if err != nil || !privateIP(net.ParseIP(host)) { return false }
+    host = r.Host
+    if h, _, e := net.SplitHostPort(host); e == nil { host = h }
+    return strings.EqualFold(host, "localhost") || privateIP(net.ParseIP(strings.Trim(host, "[]")))
 }
 
 // Keep the demonstration on loopback and private LAN addresses only.

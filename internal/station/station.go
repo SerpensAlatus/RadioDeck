@@ -15,6 +15,19 @@ import (
 
 const Simulation = "simulation"
 
+// Capabilities describe what the selected driver actually supports.
+// Unsupported measurements must not be presented as zero or guessed.
+type Capabilities struct {
+ PacketMonitor bool `json:"packet_monitor"`
+ ConnectedAX25 bool `json:"connected_ax25"`
+ Mailbox bool `json:"mailbox"`
+ FileTransfer bool `json:"file_transfer"`
+ Battery bool `json:"battery"`
+ ExternalPower bool `json:"external_power"`
+ SignalStrength bool `json:"signal_strength"`
+ GPS bool `json:"gps"`
+}
+
 type Hardware struct {
 	ID          string `json:"id"`
 	Label       string `json:"label"`
@@ -23,8 +36,10 @@ type Hardware struct {
 	PTT         string `json:"ptt"`
 	Controls    bool   `json:"controls"`
 	Peer        string `json:"ax25_peer,omitempty"`
+ OpenBBS bool `json:"bbs_open,omitempty"`
 	TXAllowed   bool   `json:"tx_allowed"`
 	Unavailable string `json:"unavailable,omitempty"`
+ Capabilities Capabilities `json:"capabilities"`
 }
 
 // Start installs the action handler and starts I/O asynchronously. Its return
@@ -72,6 +87,7 @@ func New(call, initial string, backends ...Backend) (*Station, error) {
 	sim := Backend{Hardware: Hardware{
 		ID: Simulation, Label: "Simulation", Detail: "Ohne Hardware und HF-Aussendung",
 		Audio: "Aus", PTT: "Simuliert", Controls: true,
+ Capabilities: Capabilities{PacketMonitor:true, ConnectedAX25:true},
 	}}
 	for _, b := range append([]Backend{sim}, backends...) {
 		if _, exists := s.backends[b.ID]; exists || b.ID == "" || (b.ID != Simulation && b.Unavailable == "" && b.Start == nil) {
@@ -176,7 +192,7 @@ func (s *Station) Execute(r Request) error {
 			}
 			return s.core.TNCMode("rx", false)
 		case "tnc-mode":
-			if r.Text != "rx" && !(r.Text == "standalone" && s.active.Peer == "" && armed && r.Confirm) {
+			if r.Text != "rx" && !(r.Text == "standalone" && s.active.Peer == "" && !s.active.OpenBBS && armed && r.Confirm) {
 				return errors.New("Explizites ARM erforderlich, Standalone zusätzlich bestätigen")
 			}
 		case "connect", "disconnect", "send":

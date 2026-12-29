@@ -348,3 +348,64 @@ dialog button+button{margin-top:6px}
   h1{font-size:19px;gap:5px}
   .mast{padding-inline:8px}
 }
+
+/* CRT-inspired sysop console, with modern responsive controls. */
+.bbs-console{--phosphor:#8ee9b0;--crt-panel:#121e1a;--crt-line:#2c483a;background:#0d1512;border:1px solid #35443c;border-radius:12px;padding:clamp(16px,3vw,34px);box-shadow:0 12px 40px #0007,inset 0 1px #ffffff12;font-family:var(--mono)}
+.bbs-head{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;border-bottom:1px solid var(--crt-line);padding:0 0 18px}
+.bbs-head h2{color:var(--phosphor);font-size:clamp(23px,3vw,34px);font-weight:600;letter-spacing:-.04em;text-transform:none}
+.bbs-kicker{display:flex;align-items:center;gap:8px;font-size:12px;color:#859b8e;letter-spacing:.13em;margin-bottom:8px}
+.bbs-dot{width:7px;height:7px;background:var(--phosphor);border-radius:50%;box-shadow:0 0 9px var(--phosphor)}
+#bbsAdminStatus{color:#a7c8b3;font-size:12px;margin:6px 0 0}
+.bbs-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:20px 0}
+.bbs-metrics>div{background:linear-gradient(150deg,#1b2c23,#142018);border:1px solid var(--crt-line);padding:15px;border-radius:7px;min-width:0}
+.bbs-metrics small{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#9eb9a6;overflow-wrap:anywhere}
+.bbs-metrics strong{color:var(--phosphor);display:block;font-size:32px;line-height:1.2;margin-top:8px;font-weight:600}
+.bbs-layout{display:grid;grid-template-columns:minmax(155px,220px) minmax(0,1fr);gap:14px;align-items:start}
+.bbs-nav{display:flex;flex-direction:column;gap:7px;background:var(--crt-panel);border:1px solid var(--crt-line);padding:12px;border-radius:8px}
+.bbs-nav button{text-align:left;box-shadow:none;background:transparent;border:1px solid transparent;color:#b1c6b8;white-space:normal}
+.bbs-nav button.active{background:#203d2c;border-color:#487e5a;color:var(--phosphor)}
+.bbs-nav small{padding:10px 8px;color:#7e9a86}
+.bbs-content{min-width:0;background:var(--crt-panel);border:1px solid var(--crt-line);border-radius:8px;padding:clamp(13px,2.4vw,25px)}
+.bbs-pane h2{color:var(--phosphor);font-size:16px;letter-spacing:.04em}
+.bbs-console button{font-size:13px;border:1px solid #395544;background:#25392d;color:#dcf4e3;box-shadow:none}
+.bbs-console button.bbs-primary{color:#08190f;background:var(--phosphor);border-color:#b3f4ca;font-weight:700}
+.bbs-console button.bbs-danger{color:#ffc1ab;background:#3a2822;border-color:#67483e}
+.bbs-form{display:grid;gap:12px;border:1px solid var(--crt-line);border-radius:6px;padding:15px;background:#0c1711;margin-top:16px}
+.bbs-form label{display:grid;gap:6px;color:#a8c9b2;font-size:12px}
+.bbs-console input,.bbs-console textarea,.bbs-console select{font:inherit;font-size:14px;min-width:0;width:100%;border:1px solid #446552;border-radius:5px;color:#e3f6e8;padding:10px;background:#101b15;box-shadow:none}
+.bbs-console textarea{resize:vertical;min-height:80px}
+.bbs-form .row{margin:0}.bbs-form small{font-size:11px;color:#a6bbaa}.bbs-form>button{justify-self:start}
+.bbs-news-form{border-left:3px solid var(--phosphor)}
+.bbs-records{margin-top:16px;display:grid;gap:7px}
+.bbs-record{display:flex;gap:14px;justify-content:space-between;align-items:flex-start;border:1px solid var(--crt-line);border-radius:5px;padding:13px 15px;background:#101a15;min-width:0}
+.bbs-record-main{min-width:0;display:grid;gap:5px;flex:1}
+.bbs-record-main strong{color:#d8f6df;overflow-wrap:anywhere}.bbs-record-main p{margin:0;overflow-wrap:anywhere;white-space:pre-wrap;color:#b6c8ba}
+.bbs-meta{color:#8eaf98;font-size:11px;overflow-wrap:anywhere}.bbs-record a{color:var(--phosphor)}
+.bbs-record-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.bbs-record-actions button{min-height:32px;padding:4px 8px}
+.bbs-empty{padding:20px 0;color:#9eb9a6}
+#terminal{color:#a0e9b5;background:repeating-linear-gradient(0deg,#00000008 0 1px,transparent 1px 4px),#0b1510;font-family:var(--mono)}
+@media(max-width:680px){.bbs-layout{grid-template-columns:1fr}.bbs-nav{flex-direction:row;flex-wrap:wrap}.bbs-nav small{display:none}.bbs-metrics{grid-template-columns:1fr 1fr}.bbs-record{flex-direction:column}.bbs-record-actions{justify-content:flex-start}.bbs-head h2{font-size:23px}}
+
+/* LCD annunciator: same instrument, different alarm colors. */
+#callDisplayButton{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;min-width:0;width:100%;padding:0;border:0;box-shadow:none;background:transparent;color:inherit;text-align:left;border-radius:2px;min-height:0}
+#callDisplayButton:focus-visible{outline:2px solid currentColor;outline-offset:4px}
+#callCell.notice{color:#8cf2b6}
+#callCell.warning{color:#ffe187}
+#callCell.critical{color:#ff8574}
+#callCell strong{text-shadow:0 0 8px currentColor}
+.bbs-record-main p{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.bbs-board-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:12px 0 18px}
+.bbs-board-card{min-width:0;border:1px solid var(--crt-line);border-radius:8px;background:#101b15;padding:12px;display:grid;gap:12px}
+.bbs-board-card.selected{border-color:var(--phosphor);background:#193022}
+.bbs-console .bbs-board-open{display:grid;gap:6px;border:0;background:transparent;text-align:left;padding:0;color:var(--phosphor);font-size:20px;font-weight:700;overflow-wrap:anywhere}
+.bbs-board-open small{font-size:12px;color:#a6c1af;font-weight:400}
+.bbs-board-actions{display:flex;flex-wrap:wrap;gap:7px}
+.bbs-board-actions button{flex:1;min-height:32px;padding:4px 8px}
+.bbs-board-toolbar{border-top:1px solid var(--crt-line);padding-top:14px;align-items:end;gap:12px}
+.bbs-board-toolbar label{display:grid;gap:6px;flex:1;min-width:145px;font-size:12px;color:#a8c9b2}
+.bbs-feedback:empty{display:none}
+.bbs-feedback{margin:8px 0;padding:10px 12px;border:1px solid #446552;border-radius:5px;font-size:13px;overflow-wrap:anywhere;background:#102419;color:#b1d6bd}
+.bbs-feedback.success{color:#a1ffc2;border-color:#50986a}
+.bbs-feedback.error{color:#ffd2c6;border-color:#a45e50;background:#3a201c}
+.bbs-feedback.pending{color:#ffe2a2;border-color:#89723b}

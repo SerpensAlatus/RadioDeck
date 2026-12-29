@@ -51,7 +51,9 @@ func TestHardwareConfiguration(t *testing.T) {
 		t.Fatal("invalid AEA profile")
 	}
 	cfg.profile = "native-ax25"
-	cfg.listen = "0.0.0.0:8080"
+	cfg.listen = "192.168.178.39:8767"
+ if b:=cfg.pk232(); b.Unavailable!="" {t.Fatal(b.Unavailable)}
+ cfg.listen = "0.0.0.0:8080"
 	if _, err := cfg.station(); err == nil {
 		t.Fatal("native control exposed")
 	}

@@ -7,10 +7,12 @@
   const states = {idle: 'Getrennt', connecting: 'Verbinde …', connected: 'Verbunden', waiting: 'Wiederverbindung', stopped: 'Beendet'};
   let status, editing, timer, serial = 0, pending = false;
 
-  function view(network) {
-    el('stationView').hidden = network;
+  function view(name) {
+    const network = name === 'network';
+    el('stationView').hidden = name !== 'station';
     el('networkView').hidden = !network;
-    for (const [tab, active] of [['stationTab', !network], ['networkTab', network]]) {
+    el('bbsView').hidden = name !== 'bbs';
+    for (const [tab, active] of [['stationTab', name === 'station'], ['networkTab', network], ['bbsTab', name === 'bbs']]) {
       el(tab).classList.toggle('active', active);
       el(tab).setAttribute('aria-pressed', String(active));
     }
@@ -20,8 +22,9 @@
       timer = setInterval(() => request(), 2500);
     }
   }
-  el('stationTab').onclick = () => view(false);
-  el('networkTab').onclick = () => view(true);
+  el('stationTab').onclick = () => view('station');
+  el('networkTab').onclick = () => view('network');
+  el('bbsTab').onclick = () => { view('bbs'); el('bbsAdminRefresh').click(); };
   el('netRefresh').onclick = () => request({action: 'refresh'});
 
   async function request(command) {

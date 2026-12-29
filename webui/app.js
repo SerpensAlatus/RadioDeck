@@ -52,6 +52,7 @@ $('confirmHardwareSwitch').onclick = () => action('hardware', selection().id, tr
 function controls() {
   if (offline) {
     for (const id of [...Object.keys(modes), 'normal','emergency','connect','disconnect','sendButton','applyHardware','confirmSwitch','confirmHardwareSwitch','hardware','plate']) $(id).disabled = true;
+    for (const id of ['bbsHelp','bbsMail','bbsUpload','bbsInfo','bbsPing','bbsNews','bbsQuit','directUpload']) $(id).disabled = true;
     return;
   }
   $('channel').disabled = false;
@@ -74,7 +75,7 @@ function controls() {
     $('tncRx').disabled ||= state.tnc_state === 'opening';
     $('tncTx').disabled ||= !state.hardware.tx_allowed || state.tnc_state !== 'polling' ||
       state.tnc_mode !== 'rx' || state.xmitok !== 'OFF';
-    $('tncStandalone').disabled ||= !armed || !!state.hardware.ax25_peer;
+    $('tncStandalone').disabled ||= !armed || !!state.hardware.ax25_peer || !!state.hardware.bbs_open;
     $('tncTx').title = state.hardware.tx_allowed ? 'HF-Sendefreigabe bestätigen' : 'RX-Test · ARM serverseitig gesperrt';
   } else {
     $('tncTx').title = '';
@@ -97,6 +98,7 @@ function controls() {
     $('disconnect').disabled ||= !ch.state || ch.state === 'S01';
     $('sendButton').disabled ||= !ch.connected || ch.peer.toUpperCase() !== target;
   }
+  for (const id of ['bbsHelp','bbsMail','bbsUpload','bbsInfo','bbsPing','bbsNews','bbsQuit','directUpload']) $(id).disabled = $('sendButton').disabled || !state.hardware.capabilities?.file_transfer || !state.channels[+$('channel').value].connected || bbsUploading;
   $('normal').disabled = $('emergency').disabled = busy;
 }
 
@@ -255,7 +257,7 @@ function terminal() {
   const ch = state.channels[channel];
   const direction = ch.direction === 'inbound' ? 'eingehend' : ch.direction === 'outbound' ? 'ausgehend' : '';
   const active = state.channels.find(c => c.connected && (c.id !== channel || $('terminalView').hidden));
-  $('otherChannel').hidden = !active || !state.hardware.ax25_peer || offline;
+  $('otherChannel').hidden = !active || !state.hardware.controls || offline;
   if (!$('otherChannel').hidden) {
     $('otherChannel').textContent = 'Kanal ' + active.id + ' · ' + active.peer + ' öffnen';
     $('otherChannel').onclick = () => { tune(active.id); viewTerminal(true); };
@@ -266,7 +268,7 @@ function terminal() {
       direction, ch.peer, 'offen ' + ch.outstanding].filter(Boolean).join(' · ') : 'Unbekannt');
   if (!$('terminalView').hidden) {
     logLines($('terminal'), state.events.filter(e =>
-      (e.channel === channel || ['system','offline','error','tnc_mode'].includes(e.kind)) && !monitored.has(e.kind)));
+      e.channel === channel && ['rx','tx'].includes(e.kind)));
     $('monitorStatus').textContent = 'CH ' + pad(channel) + ' · ' + $('link').textContent;
     $('monitorStatus').classList.toggle('hold', offline);
     $('lastPacket').textContent = '';
@@ -333,6 +335,58 @@ function lamp(id, active, title) {
   $(id).setAttribute('aria-label', title + (offline ? ' · offline' : active ? ' · an' : ' · aus'));
 }
 
+let mailboxAlerts={mail:0,files:0}, mailboxPolling=false, callAlertKey='', callAlertIndex=0, callAlertUntil=0, currentCallAlert=null;
+async function refreshMailboxAlerts() {
+  if(mailboxPolling || !state) return;
+  if(!state.hardware.capabilities?.mailbox) {mailboxAlerts={mail:0,files:0};renderCallDisplay();return;}
+  mailboxPolling=true;
+  try {
+    const response=await fetch('/api/mailbox?alerts=1',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+    if(!response.ok) throw new Error();
+    const counts=await response.json();
+    mailboxAlerts={mail:Number(counts.mail)||0,files:Number(counts.files)||0};
+  }catch{mailboxAlerts={...mailboxAlerts,unavailable:true};}
+  finally{mailboxPolling=false;renderCallDisplay();}
+}
+function callAlerts() {
+  const alerts=[];
+  if(offline) return [{label:'STATUS',text:'OFFLINE',level:'critical'}];
+  if(state?.mode==='emergency') alerts.push({label:'ALERT',text:'NOTFUNK',level:'critical'});
+  if(state?.init_error?.startsWith('Warte')) alerts.push({label:'STATUS',text:'WAIT',level:'warning'});
+  else if(state?.init_error || state?.tnc_state==='stopped') alerts.push({label:'ALERT',text:'TNC ERR',level:'critical'});
+  const caps=state?.hardware?.capabilities||{}, values=state?.device_telemetry||{};
+  if(caps.external_power && values.external_power===false) alerts.push({label:'ALERT',text:'POWER',level:'critical'});
+  if(caps.battery && typeof values.battery_percent==='number' && values.battery_percent<15) alerts.push({label:'ALERT',text:'BAT LOW',level:'warning'});
+  if(caps.mailbox) {
+    if(mailboxAlerts.unavailable) alerts.push({label:'BBS',text:'BBS ERR',level:'warning',mailbox:true});
+    else {
+      if(mailboxAlerts.mail>0) alerts.push({label:'YOU HAVE',text:'MAIL '+mailboxAlerts.mail,level:'notice',mailbox:true});
+      if(mailboxAlerts.files>0) alerts.push({label:'NEW FILE',text:'FILE '+mailboxAlerts.files,level:'notice',mailbox:true});
+    }
+  }
+  return alerts;
+}
+function renderCallDisplay() {
+  if(!state)return;
+  const normal={label:'MYCALL',text:state.mycall||'—',level:'normal'};
+  const alerts=callAlerts(), slots=[normal,...alerts];
+  const key=JSON.stringify(slots), now=performance.now();
+  if(key!==callAlertKey){callAlertKey=key;callAlertIndex=alerts.length?1:0;callAlertUntil=now+3500;}
+  else if(now>=callAlertUntil){callAlertIndex=(callAlertIndex+1)%slots.length;callAlertUntil=now+3500;}
+  const entry=slots[callAlertIndex]||normal;
+  currentCallAlert=entry;
+  $('callLabel').textContent=entry.label;
+  $('displayCall').textContent=entry.text;
+  $('displayCall').classList.toggle('long',entry.text.length>7);
+  for(const level of ['critical','warning','notice']) $('callCell').classList.toggle(level,entry.level===level);
+  $('callDisplayButton').title=entry.mailbox?'Postfach öffnen':'Stationsstatus öffnen';
+  $('callDisplayButton').setAttribute('aria-label',entry.label+' '+entry.text+' · '+$('callDisplayButton').title);
+}
+$('callDisplayButton').onclick=()=>{
+  if(currentCallAlert?.mailbox){$('bbsPaneMail').click();$('bbsTab').click();}
+  else if(state)$('configDialog').showModal();
+};
+
 function display() {
   const sim = state.hardware.id === 'simulation';
   const dw = wolf();
@@ -343,8 +397,7 @@ function display() {
   $('model').replaceChildren(dw ? 'Dire ' : 'PK-232', part('em', dw ? 'Wolf' : 'MBX'));
   $('modelSub').textContent = dw ? 'Software TNC · KISS/TCP' : 'Multimode Data Controller';
   $('hostLamp').textContent = dw ? 'KISS' : 'HOST';
-  $('displayCall').textContent = state.mycall || '—';
-  $('displayCall').classList.toggle('long', state.mycall.length > 7);
+  renderCallDisplay();
   $('displayMode').textContent = dw ? 'KISS' : 'AX.25';
   $('linkTotal').textContent = !state.hardware.controls || !ready ? '—' : links;
   $('rxTotal').textContent = state.rx.toLocaleString('de-DE');
@@ -358,6 +411,7 @@ function display() {
 }
 
 function tick() {
+  renderCallDisplay();
   $('utc').textContent = utc(new Date());
   if (!state || offline) return;
   const elapsed = performance.now() - receivedAt;
@@ -407,7 +461,7 @@ function render(next) {
   offline = false;
   state = next;
   chartSecond = null;
-  if (changed) channelChanged();
+  if (changed) {channelChanged();refreshMailboxAlerts();}
   updatePanel();
   tick();
   terminal();
@@ -416,6 +470,20 @@ function render(next) {
 function updatePanel() {
   const h = state.hardware;
   const sim = h.id === 'simulation';
+  const caps = h.capabilities || {};
+  const values = state.device_telemetry || {};
+  const fields = [
+    ['battery', 'batteryField', 'batteryValue', values.battery_percent == null ? '—' : values.battery_percent + ' %'],
+    ['external_power', 'externalPowerField', 'externalPowerValue', values.external_power == null ? '—' : values.external_power ? 'OK' : 'Aus'],
+    ['signal_strength', 'signalField', 'signalValue', values.signal_dbm == null ? '—' : values.signal_dbm + ' dBm'],
+    ['gps', 'gpsField', 'gpsValue', '—']
+  ];
+  $('deviceTelemetry').hidden = !fields.some(([cap]) => caps[cap]);
+  for (const [cap, id, valueId, value] of fields) {
+    $(id).hidden = !caps[cap];
+    $(valueId).textContent = value;
+  }
+  $('bbsAvailability').textContent = caps.mailbox ? 'Lokale Mailbox aktiviert' : 'Lokale Mailbox nicht aktiviert';
   controls();
   display();
   $('version').textContent = 'RadioDeck v' + state.version;
@@ -431,10 +499,10 @@ function updatePanel() {
   $('driverLed').classList.remove('lost');
   $('driverLed').classList.toggle('ready', !sim && ['polling', 'push', 'connected'].includes(state.tnc_state));
   $('initError').textContent = state.init_error ? h.label + ' · ' + state.init_error : '';
-  $('standaloneHelp').hidden = !h.controls || sim || !!h.ax25_peer;
+  $('standaloneHelp').hidden = !h.controls || sim || !!h.ax25_peer || !!h.bbs_open;
   for (const ch of state.channels) {
     const option = $('channel').options[ch.id];
-    const label = 'Kanal ' + ch.id + (h.ax25_peer && ch.connected ? ' · ' + ch.peer : '');
+    const label = 'Kanal ' + ch.id + (ch.connected ? ' · ' + ch.peer : '');
     if (option.textContent !== label) option.textContent = label;
   }
   $('tncConfirmed').textContent = !h.controls ? 'Nur Empfang · keine Sendesteuerung'
@@ -506,7 +574,9 @@ for (const [id, mode] of Object.entries(modes)) $(id).onclick = () => {
   $('modeWarning').textContent = mode === 'tx'
     ? state.hardware.ax25_peer
       ? 'ARM für ' + state.mycall + ' mit ' + state.hardware.ax25_peer + '? Der TNC kann sofort auf Funkanfragen antworten. Nur unter Aufsicht freigeben.'
-      : 'ARM für ' + state.mycall + ' bestätigen? XMITOK ON kann sofort autonome HF-Aussendungen auslösen.'
+      : state.hardware.bbs_open
+        ? 'ARM für ' + state.mycall + ' bestätigen? Offene BBS: alle Gegenrufzeichen können verbinden.'
+        : 'ARM für ' + state.mycall + ' bestätigen? XMITOK ON kann sofort autonome HF-Aussendungen auslösen.'
     : 'Standalone bestätigen? XMITOK bleibt ON und der TNC kann ohne Überwachung senden.';
   $('confirmMode').hidden = false;
 };
@@ -522,6 +592,113 @@ $('send').onsubmit = async e => {
   const message = $('message').value;
   if (await action('send', message) && $('message').value === message) $('message').value = '';
 };
+
+// Experimental RadioDeck BBS client. Explicit application-level replies
+// are required before advancing; a TNC queue ACK alone is not delivery.
+let bbsUploading = false;
+$('bbsHelp').onclick = () => action('send', 'BBS');
+$('bbsInfo').onclick = () => action('send', 'BBS INFO');
+$('bbsPing').onclick = () => action('send', 'BBS PING');
+$('bbsNews').onclick = () => action('send', 'BBS NEWS');
+$('bbsQuit').onclick = () => action('send', 'BBS QUIT');
+$('bbsPublish').onclick = async () => {
+  const text = $('bbsBulletin').value.trim(), status = $('bbsBulletinStatus');
+  if (text.length > 200 || !/^[ -~]*$/.test(text)) { status.textContent = 'Maximal 200 ASCII-Zeichen.'; return; }
+  if (!window.confirm('Öffentliche Stationsmeldung für alle Funk-Gegenstationen ändern?')) return;
+  try {
+    const response = await fetch('/api/mailbox?bulletin=1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+    if (!response.ok) throw new Error(await response.text());
+    status.textContent = 'Öffentliche Stationsmeldung gespeichert.';
+  } catch(e) {status.textContent = e.message;}
+};
+$('bbsMail').onclick = async () => {
+  if (await action('send', 'BBS MAIL')) {
+    $('bbsProgress').textContent = 'Empfänger, Betreff und Text nacheinander im Terminal eingeben. /EX speichert; /ABORT bricht ab.';
+  }
+};
+$('bbsPublishInfo').onclick = async () => {
+  const text = $('bbsStationInfo').value.trim(), status = $('bbsInfoStatus');
+  if (text.length > 200 || !/^[ -~]*$/.test(text)) { status.textContent = 'Maximal 200 ASCII-Zeichen.'; return; }
+  if (!window.confirm('Öffentliche Stationsbeschreibung für alle Funk-Gegenstationen ändern?')) return;
+  try {
+    const response = await fetch('/api/mailbox?info=1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+    if (!response.ok) throw new Error(await response.text());
+    status.textContent = 'Stationsbeschreibung gespeichert.';
+  } catch(e) {status.textContent = e.message;}
+};
+$('bbsRefresh').onclick = async () => {
+  const box = $('bbsInbox');
+  try {
+    const response = await fetch('/api/mailbox', {cache:'no-store'});
+    if (!response.ok) throw new Error(response.status === 404 ? 'Lokale Mailbox nicht aktiviert.' : 'Mailbox nicht verfügbar.');
+    const items = await response.json();
+    const bulletin = await fetch('/api/mailbox?bulletin=1',{cache:'no-store'});
+    if (bulletin.ok) $('bbsBulletin').value = (await bulletin.json()).text || '';
+    const info = await fetch('/api/mailbox?info=1',{cache:'no-store'});
+    if (info.ok) $('bbsStationInfo').value = (await info.json()).text || '';
+    box.replaceChildren(...items.map(item => {
+      const row = part('div', '', 'row');
+      row.append(part('span', item.from + (item.to ? ' → ' + item.to : '') + ' · ' + new Date(item.time).toLocaleString()));
+      if (item.name) {
+        const a = part('a', item.name + ' (' + item.size + ' B)');
+        a.href = '/api/mailbox?file=' + encodeURIComponent(item.id);
+        a.download = item.name;
+        row.append(a);
+      } else { if (item.subject) row.append(part('strong', item.subject)); row.append(part('span', item.text)); }
+      return row;
+    }));
+    if (!items.length) box.textContent = 'Keine Nachrichten oder Dateien.';
+  } catch (e) { box.textContent = e.message; }
+};
+async function transferFile(prefix, fileId, progressId) {
+  if (bbsUploading || !state || offline || busy) return;
+  const file = $(fileId).files?.[0];
+  const channel = +$('channel').value;
+  const session = state.session;
+  const peer = state.channels[channel].peer;
+  const status = $(progressId);
+  if (!file || file.size < 1 || file.size > 16384 || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(file.name) || file.name.includes('..')) {
+    status.textContent = 'Dateiname: A-Z, 0-9, Punkt, Unterstrich, Bindestrich; 1–16384 Byte.';
+    return;
+  }
+  if (!window.confirm('Datei ' + file.name + ' unverschlüsselt per Funk an ' + peer + ' senden?')) return;
+  bbsUploading = true;
+  controls();
+  const same = () => !offline && state?.session === session && +$('channel').value === channel && state.channels[channel].connected && state.channels[channel].peer === peer && state.tnc_mode === 'tx';
+  const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
+  const exchange = async (command, expect) => {
+    if (!same()) throw new Error('Verbindung geändert.');
+    const before = new Set(state.events.filter(e => e.channel === channel && e.kind === 'rx').map(e => e.time + e.text));
+    if (!await action('send', command)) throw new Error('Sendeauftrag fehlgeschlagen.');
+    const until = Date.now() + 45000;
+    while (Date.now() < until) {
+      if (!same()) throw new Error('Verbindung geändert.');
+      const reply = state.events.find(e => e.channel === channel && e.kind === 'rx' && !before.has(e.time + e.text) && e.text.trim().startsWith(prefix + ' '));
+      if (reply) {
+        if (reply.text.trim() !== expect) throw new Error(reply.text.trim());
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve,250));
+    }
+    throw new Error('Keine Antwort des Dateidienstes; Ergebnis ungewiss.');
+  };
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const digest = hex(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)));
+    status.textContent = 'Upload vorbereiten …';
+    await exchange(prefix + ' PUT ' + file.name + ' ' + file.size + ' ' + digest,prefix + ' OK PUT 0');
+    for (let offset=0; offset<bytes.length; offset+=80) {
+      const chunk = bytes.slice(offset,offset+80);
+      await exchange(prefix + ' DATA ' + offset + ' ' + hex(chunk),prefix + ' OK DATA ' + (offset+chunk.length));
+      status.textContent = (offset+chunk.length) + ' / ' + bytes.length + ' Byte bestätigt';
+    }
+    await exchange(prefix + ' END',prefix + ' OK END saved');
+    status.textContent = 'Datei von der Gegenstation gespeichert.';
+  } catch(e) { status.textContent = 'Upload gestoppt: ' + e.message; }
+  finally { bbsUploading = false; controls(); }
+}
+$('bbsUpload').onclick = () => transferFile('BBS','bbsFile','bbsProgress');
+$('directUpload').onclick = () => transferFile('FILE','directFile','directProgress');
 
 function subscribe() {
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/events');
@@ -547,6 +724,7 @@ refresh();
 subscribe();
 
 setInterval(tick, 200);
+setInterval(refreshMailboxAlerts,5000);
 setInterval(() => {
   if (!socketReady || performance.now() - receivedAt > 12000) refresh();
 }, 10000);

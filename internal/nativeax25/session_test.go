@@ -234,7 +234,7 @@ func TestNativeDialogAndDataAcknowledgement(t *testing.T) {
 	found := false
 	for len(events) > 0 {
 		e := <-events
-		if e.Kind == "accepted" && strings.Contains(e.Text, "keine Ende") {
+		if e.Kind == "accepted" && strings.Contains(e.Text, "zur Übertragung angenommen") && strings.Contains(e.Text, "Zustellung noch nicht geprüft") {
 			found = true
 		}
 	}

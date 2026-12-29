@@ -74,3 +74,41 @@ func TestPeerGuard(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenBBSArmAndDisarm(t *testing.T) {
+ host, peer := net.Pipe()
+ defer host.Close()
+ defer peer.Close()
+ ctx,cancel:=context.WithTimeout(t.Context(), 5*time.Second)
+ defer cancel()
+ ev:=make(chan incoming)
+ go reader(ctx,host,ev)
+ c:=conn{s:New(Config{AllowTX:true,OpenBBS:true,MYCALL:"TEST",Timeout:time.Second}),p:host,events:ev,mode:"rx"}
+ done:=make(chan error,1)
+ query:=func(answers ...string) {
+  t.Helper()
+  for _,v:=range answers { exchange(t,peer,"\x01O"+v[:2]+"\x17","\x01O"+v+"\x17") }
+ }
+ set:=func(v string) {t.Helper(); exchange(t,peer,"\x01O"+v+"\x17","\x01O"+v[:2]+"\x00\x17");query(v)}
+ go func(){done<-c.switchMode(ctx,"tx:confirm")}()
+ idleChannels(t,peer)
+ query("XON","HB1200","AVY","MLTEST","BEE 0","HIN","RLN","DFNONE","CMN","MVN","CFNONE")
+ set("CFALL")
+ query("XON")
+ set("XOY")
+ if err:=<-done;err!=nil {t.Fatal(err)}
+ // Two different stations, without a required SSID or an allowlist.
+ for _,call:=range []string{"DG3GMS","TEST-2"} {
+  go func(){done<-c.perform(ctx,action{channel:0,kind:"connect",text:call})}()
+  exchange(t,peer,"\x01@CO\x17","\x01@CO00000\x17")
+  exchange(t,peer,"\x01@CO"+call+"\x17","\x01OCO\x00\x17")
+  exchange(t,peer,"\x01@CO\x17","\x01@CO11000"+call+"\x17")
+  if err:=<-done;err!=nil {t.Fatal(err)}
+ }
+ go func(){done<-c.switchMode(ctx,"rx")}()
+ query("XOY")
+ set("XON")
+ query("CFALL")
+ set("CFNONE")
+ if err:=<-done;err!=nil {t.Fatal(err)}
+}

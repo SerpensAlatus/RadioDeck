@@ -241,7 +241,11 @@ func (c *Core) NativeEvent(ch int, kind, text string, outstanding int) {
 			n := int(text[0]-0x30) + 1
 			if n == 1 {
 				channel.Direction = ""
-			} else if n >= 5 && channel.Direction == "" && channel.State != "" && channel.State != "unbekannt" {
+			} else if n >= 5 && channel.Direction == "" &&
+                ((channel.State != "" && channel.State != "unbekannt") ||
+                    (c.status.TNCMode == "tx" && c.status.XMITOK == "ON")) {
+                // In an explicitly armed session the first confirmed CO can
+                // already be connected. Local connects record outbound first.
 				channel.Direction = "inbound"
 			}
 			channel.State = fmt.Sprintf("S%02d", n)
