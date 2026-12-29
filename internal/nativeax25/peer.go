@@ -59,9 +59,13 @@ func (c *conn) preparePeer(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for !idle {
+	waiting := false
+ for !idle {
         if !c.s.cfg.OpenBBS { return errors.New("AX.25-Test erfordert zehn freie Kanäle ohne CONPERM") }
-        c.s.emit(Event{Kind:"waiting", Text:"Warte auf freie AX.25-Kanäle (automatische Prüfung; RX)"})
+        if !waiting {
+            c.s.emit(Event{Kind:"waiting", Text:"Warte auf freie AX.25-Kanäle (automatische Prüfung; RX)"})
+            waiting = true
+        }
         select { case <-ctx.Done(): return ctx.Err(); case <-time.After(time.Second): }
         if err := c.setting(ctx,"XO","N"); err != nil { return err }
         idle, err = c.idle(ctx)
