@@ -24,6 +24,7 @@ type Config struct {
 	AllowTX bool
 	MYCALL  string
 	Peer    string // optional direct, supervised 1200 Bd terminal session
+	OpenBBS bool // accept any callsign after explicit ARM
 	Event   func(Event)
 	Poll    time.Duration
 	Timeout time.Duration
@@ -103,7 +104,7 @@ func (s *Session) Action(ctx context.Context, ch int, kind, text string) error {
             return errors.New("invalid mailbox reply")
         }
     case "send":
-        if s.cfg.Peer != "" && (len(text) > 255 || strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\x00\r\n")) {
+        if (s.cfg.Peer != "" || s.cfg.OpenBBS) && (len(text) > 255 || strings.TrimSpace(text) == "" || strings.ContainsAny(text, "\x00\r\n")) {
 			return errors.New("Eine Chatzeile mit maximal 255 Byte eingeben")
 		}
 		if len(text) == 0 || len([]byte(text)) > 330 {
@@ -164,6 +165,7 @@ type conn struct {
 }
 
 func (s *Session) Run(ctx context.Context) error {
+	if s.cfg.OpenBBS && s.cfg.Peer != "" { return errors.New("open BBS and test peer are mutually exclusive") }
 	if s.cfg.Peer != "" {
 		if err := ValidatePeer(s.cfg.MYCALL, s.cfg.Peer); err != nil {
 			return err
@@ -208,11 +210,12 @@ func (s *Session) Run(ctx context.Context) error {
 	}
 	profile := "HOST $03 · RAWHDLC OFF · HPOLL ON"
 	monitor := "6"
-	if s.cfg.Peer != "" {
+	if s.cfg.Peer != "" || s.cfg.OpenBBS {
 		if err := c.preparePeer(ctx); err != nil {
 			return fmt.Errorf("AX.25-Test: %w", err)
 		}
-		profile += " · HBAUD 1200 · AX.25 v2 · MCON 6 · Ziel " + s.cfg.Peer
+		profile += " · HBAUD 1200 · AX.25 v2 · MCON 6"
+		if s.cfg.OpenBBS { profile += " · Offene BBS" } else { profile += " · Ziel " + s.cfg.Peer }
 	} else {
 		monitor, err = c.monitor(ctx)
 		if err != nil {
@@ -493,7 +496,7 @@ func (c *conn) perform(ctx context.Context, a action) error {
 		return err
 	case "send":
 		payload := []byte(a.text)
-		if mailbox || c.s.cfg.Peer != "" {
+		if mailbox || c.s.cfg.Peer != "" || c.s.cfg.OpenBBS {
 			payload = append(payload, '\r')
 		}
 		if err := c.write(ctx, aea.Block{Control: byte(0x20 + a.channel), Payload: payload}); err != nil {
@@ -634,7 +637,7 @@ func (c *conn) switchMode(ctx context.Context, value string) error {
 	if mode != "rx" && mode != "tx" && mode != "standalone" {
 		return errors.New("Ungültiger TNC-Modus")
 	}
-	if mode == "standalone" && c.s.cfg.Peer != "" {
+	if mode == "standalone" && (c.s.cfg.Peer != "" || c.s.cfg.OpenBBS) {
 		return errors.New("Kein Standalone im AX.25-Test")
 	}
 	if mode == "rx" {
@@ -642,8 +645,8 @@ func (c *conn) switchMode(ctx context.Context, value string) error {
 		if err := c.inhibit(ctx); err != nil {
 			return uncertain{err}
 		}
-		if c.s.cfg.Peer != "" {
-			if err := c.setting(ctx, "CF", "NONE", "YES "+c.s.cfg.Peer); err != nil {
+		if c.s.cfg.Peer != "" || c.s.cfg.OpenBBS {
+			if err := c.setting(ctx, "CF", "NONE", c.allowedCalls()); err != nil {
 				return uncertain{fmt.Errorf("XMITOK OFF bestätigt, CFROM unklar: %w", err)}
 			}
 		}
@@ -672,7 +675,7 @@ func (c *conn) switchMode(ctx context.Context, value string) error {
 			if err := c.requireOff(ctx, xo); err != nil {
 				return fmt.Errorf("ARM abgebrochen: %w", err)
 			}
-			if c.s.cfg.Peer != "" {
+			if c.s.cfg.Peer != "" || c.s.cfg.OpenBBS {
 				if err := c.allowPeer(ctx); err != nil {
 					return fmt.Errorf("ARM abgebrochen: %w", err)
 				}

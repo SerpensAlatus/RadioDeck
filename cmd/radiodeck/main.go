@@ -120,7 +120,7 @@ func readAction(w http.ResponseWriter, r *http.Request, v any) bool {
 func main() {
 	var cfg config
  var mailboxDir string
- flag.StringVar(&mailboxDir,"bbs-dir","","Opt-in mailbox storage directory (native AX.25, loopback only)")
+ flag.StringVar(&mailboxDir,"bbs-dir","","Opt-in mailbox storage directory (native AX.25, private LAN or loopback)")
 	flag.BoolVar(&cfg.demo, "demo", false, "Nur Simulation mit virtuellem Packet-Verkehr und flüchtigem Testnetz")
 	flag.StringVar(&cfg.listen, "listen", "127.0.0.1:8080", "HTTP listen address")
 	flag.StringVar(&cfg.backend, "backend", "auto", "auto, simulation, pk232 oder digirig")
@@ -135,8 +135,8 @@ func main() {
 	cfg.net.flags()
 	flag.Parse()
  if mailboxDir!="" {
-  if cfg.demo || !cfg.nativeTX || cfg.profile!="native-ax25" || !strings.HasPrefix(cfg.listen,"127.0.0.1:") {
-   log.Fatal("-bbs-dir requires native AX.25, -native-tx and loopback; unavailable in demo")
+  if cfg.demo || !cfg.nativeTX || cfg.profile!="native-ax25" || !privateListen(cfg.listen) {
+   log.Fatal("-bbs-dir requires native AX.25, -native-tx and a private LAN or loopback listen address; unavailable in demo")
   }
   var err error
   cfg.mailbox,err=bbs.Open(mailboxDir)
@@ -176,8 +176,14 @@ func serve(cfg config) error {
 	log.Printf("RadioDeck – DARCP %s: http://%s", core.Version, listener.Addr())
 	h := handler(s, nodes, cfg.mailbox)
 	if cfg.demo {
-		h = demoLAN(h)
-	}
+        h = demoLAN(h)
+    } else if cfg.profile == "native-ax25" && privateListen(cfg.listen) {
+        next := h
+        h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            if !privateRequest(r) { http.Error(w, "Private LAN only", 403); return }
+            next.ServeHTTP(w,r)
+        })
+    }
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	server := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
@@ -190,6 +196,20 @@ func serve(cfg config) error {
 		return nil
 	}
 	return err
+}
+
+// Bind station control to a concrete LAN or loopback IP, not a public interface.
+func privateIP(ip net.IP) bool { return ip != nil && (ip.IsLoopback() || ip.IsPrivate()) }
+func privateListen(addr string) bool {
+    host, _, err := net.SplitHostPort(addr)
+    return err == nil && privateIP(net.ParseIP(host))
+}
+func privateRequest(r *http.Request) bool {
+    host, _, err := net.SplitHostPort(r.RemoteAddr)
+    if err != nil || !privateIP(net.ParseIP(host)) { return false }
+    host = r.Host
+    if h, _, e := net.SplitHostPort(host); e == nil { host = h }
+    return strings.EqualFold(host, "localhost") || privateIP(net.ParseIP(strings.Trim(host, "[]")))
 }
 
 // Keep the demonstration on loopback and private LAN addresses only.

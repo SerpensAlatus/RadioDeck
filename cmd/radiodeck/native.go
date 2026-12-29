@@ -42,14 +42,17 @@ func (m *nativeManager) start(ctx context.Context) error {
     if m.mailbox != nil {
         worker = newMailboxWorker(runCtx,m.core,m.mailbox)
     }
-    r.session = nativeax25.New(nativeax25.Config{AllowTX: m.allowTX, MYCALL: m.call, Peer: m.peer, Open: func(ctx context.Context) (aea.Port, error) {
+    r.session = nativeax25.New(nativeax25.Config{AllowTX: m.allowTX, MYCALL: m.call, Peer: m.peer, OpenBBS: m.mailbox != nil && m.peer == "", Open: func(ctx context.Context) (aea.Port, error) {
 		if m.open != nil {
 			return m.open(ctx)
 		}
 		return aeaserial.OpenWithLineMode(ctx, m.device, m.baud, m.fixed)
 	}, Event: func(e nativeax25.Event) {
 		switch e.Kind {
+		case "waiting":
+            m.core.SetInitError(e.Text)
 		case "ready":
+            m.core.SetInitError("")
 			m.core.Settings(e.Text)
 			m.core.HardwareState("polling")
 			close(r.ready)

@@ -75,7 +75,7 @@ function controls() {
     $('tncRx').disabled ||= state.tnc_state === 'opening';
     $('tncTx').disabled ||= !state.hardware.tx_allowed || state.tnc_state !== 'polling' ||
       state.tnc_mode !== 'rx' || state.xmitok !== 'OFF';
-    $('tncStandalone').disabled ||= !armed || !!state.hardware.ax25_peer;
+    $('tncStandalone').disabled ||= !armed || !!state.hardware.ax25_peer || !!state.hardware.bbs_open;
     $('tncTx').title = state.hardware.tx_allowed ? 'HF-Sendefreigabe bestätigen' : 'RX-Test · ARM serverseitig gesperrt';
   } else {
     $('tncTx').title = '';
@@ -447,7 +447,7 @@ function updatePanel() {
   $('driverLed').classList.remove('lost');
   $('driverLed').classList.toggle('ready', !sim && ['polling', 'push', 'connected'].includes(state.tnc_state));
   $('initError').textContent = state.init_error ? h.label + ' · ' + state.init_error : '';
-  $('standaloneHelp').hidden = !h.controls || sim || !!h.ax25_peer;
+  $('standaloneHelp').hidden = !h.controls || sim || !!h.ax25_peer || !!h.bbs_open;
   for (const ch of state.channels) {
     const option = $('channel').options[ch.id];
     const label = 'Kanal ' + ch.id + (h.ax25_peer && ch.connected ? ' · ' + ch.peer : '');
@@ -522,7 +522,9 @@ for (const [id, mode] of Object.entries(modes)) $(id).onclick = () => {
   $('modeWarning').textContent = mode === 'tx'
     ? state.hardware.ax25_peer
       ? 'ARM für ' + state.mycall + ' mit ' + state.hardware.ax25_peer + '? Der TNC kann sofort auf Funkanfragen antworten. Nur unter Aufsicht freigeben.'
-      : 'ARM für ' + state.mycall + ' bestätigen? XMITOK ON kann sofort autonome HF-Aussendungen auslösen.'
+      : state.hardware.bbs_open
+        ? 'ARM für ' + state.mycall + ' bestätigen? Offene BBS: alle Gegenrufzeichen können verbinden.'
+        : 'ARM für ' + state.mycall + ' bestätigen? XMITOK ON kann sofort autonome HF-Aussendungen auslösen.'
     : 'Standalone bestätigen? XMITOK bleibt ON und der TNC kann ohne Überwachung senden.';
   $('confirmMode').hidden = false;
 };

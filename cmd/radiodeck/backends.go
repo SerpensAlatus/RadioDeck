@@ -3,8 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"net"
-	"net/netip"
+		"net/netip"
 	"strings"
 
 	"radiodeck/internal/aea"
@@ -73,18 +72,19 @@ func (cfg config) pk232() station.Backend {
 		}
 		h.PTT = "PK-232MBX · XMITOK"
 		h.Peer = cfg.peer
+        h.OpenBBS = cfg.mailbox != nil && cfg.peer == ""
+        if h.OpenBBS { h.Detail += " · Offene BBS" }
 		if cfg.peer != "" {
 			h.Detail += " · Direkttest mit " + cfg.peer + " · MailDrop und CMSG werden für den Test abgeschaltet"
 		}
 	}
-	host, _, err := net.SplitHostPort(cfg.listen)
 	switch {
 	case cfg.device == "":
 		h.Unavailable = "Serielle Schnittstelle mit -aea-device angeben"
 	case !aeaserial.SupportedBaud(cfg.baud):
 		h.Unavailable = "Baudrate nicht unterstützt"
-	case native && (err != nil || host != "127.0.0.1"):
-		h.Unavailable = "Native TNC-Steuerung nur mit 127.0.0.1"
+	case native && !privateListen(cfg.listen):
+		h.Unavailable = "Native TNC-Steuerung benötigt eine lokale oder private LAN-IP"
 	case !native && cfg.profile != "ax25-mbx" && cfg.profile != "rawhdlc":
 		h.Unavailable = "Unbekanntes AEA-Profil"
 	}

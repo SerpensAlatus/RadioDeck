@@ -30,6 +30,7 @@ func TestMailboxHTTP(t *testing.T) {
  }
  w:=get("http://127.0.0.1/api/mailbox","127.0.0.1:1234")
  if w.Code!=200 {t.Fatal(w.Code,w.Body.String())}
+ if w:=get("http://192.168.178.39:8767/api/mailbox","192.168.178.20:1234");w.Code!=200 {t.Fatal(w.Code,w.Body.String())}
  var records []bbs.Item
  if err:=json.Unmarshal(w.Body.Bytes(),&records);err!=nil || len(records)!=2 {t.Fatal(err,records)}
  for _,item:=range records {

@@ -36,6 +36,7 @@ type Hardware struct {
 	PTT         string `json:"ptt"`
 	Controls    bool   `json:"controls"`
 	Peer        string `json:"ax25_peer,omitempty"`
+ OpenBBS bool `json:"bbs_open,omitempty"`
 	TXAllowed   bool   `json:"tx_allowed"`
 	Unavailable string `json:"unavailable,omitempty"`
  Capabilities Capabilities `json:"capabilities"`
@@ -191,7 +192,7 @@ func (s *Station) Execute(r Request) error {
 			}
 			return s.core.TNCMode("rx", false)
 		case "tnc-mode":
-			if r.Text != "rx" && !(r.Text == "standalone" && s.active.Peer == "" && armed && r.Confirm) {
+			if r.Text != "rx" && !(r.Text == "standalone" && s.active.Peer == "" && !s.active.OpenBBS && armed && r.Confirm) {
 				return errors.New("Explizites ARM erforderlich, Standalone zusätzlich bestätigen")
 			}
 		case "connect", "disconnect", "send":

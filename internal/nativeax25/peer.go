@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+ "time"
 )
 
 // A non-zero SSID matters here. CFROM YES with a bare callsign may accept
@@ -48,14 +49,24 @@ func (c *conn) setting(ctx context.Context, key, want string, replace ...string)
 	return fmt.Errorf("%s: erwartet %q, gelesen %q", key, want, got)
 }
 
+func (c *conn) allowedCalls() string {
+ if c.s.cfg.OpenBBS { return "ALL" }
+ return "YES "+c.s.cfg.Peer
+}
+
 func (c *conn) preparePeer(ctx context.Context) error {
 	idle, err := c.idle(ctx)
 	if err != nil {
 		return err
 	}
-	if !idle {
-		return errors.New("AX.25-Test erfordert zehn freie Kanäle ohne CONPERM")
-	}
+	for !idle {
+        if !c.s.cfg.OpenBBS { return errors.New("AX.25-Test erfordert zehn freie Kanäle ohne CONPERM") }
+        c.s.emit(Event{Kind:"waiting", Text:"Warte auf freie AX.25-Kanäle (automatische Prüfung; RX)"})
+        select { case <-ctx.Done(): return ctx.Err(); case <-time.After(time.Second): }
+        if err := c.setting(ctx,"XO","N"); err != nil { return err }
+        idle, err = c.idle(ctx)
+        if err != nil { return err }
+    }
 	// The separate RX preparation disables beacons and digipeating. Refuse
 	// to overwrite custom station lists. MailDrop content is never accessed.
 	for _, check := range []struct{ key, value string }{
@@ -65,9 +76,15 @@ func (c *conn) preparePeer(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := c.setting(ctx, "CF", "NONE", "YES "+c.s.cfg.Peer); err != nil {
-		return err
-	}
+	if c.s.cfg.OpenBBS {
+        // Explicit open mode may replace a previous test callsign filter.
+        reply, err := c.command(ctx, 0x4f, "CF", false)
+        if err != nil { return err }
+        old := strings.ToUpper(strings.Join(strings.Fields(string(reply)), " "))
+        if err := c.setting(ctx, "CF", "NONE", old); err != nil { return err }
+    } else if err := c.setting(ctx, "CF", "NONE", c.allowedCalls()); err != nil {
+        return err
+    }
 	for _, setting := range []struct {
 		key, value string
 		previous   []string
@@ -86,8 +103,8 @@ func (c *conn) preparePeer(ctx context.Context) error {
 	return c.setting(ctx, "XO", "N")
 }
 
-// Called only after explicit ARM, before XMITOK ON. Never widen reception
-// to ALL when the firmware doesn't understand the one-station filter.
+// Called only after explicit ARM, before XMITOK ON. Open BBS uses ALL;
+// the optional test mode retains its explicit callsign filter.
 func (c *conn) allowPeer(ctx context.Context) error {
 	for _, check := range []struct{ key, value string }{
 		{"HB", "1200"}, {"AV", "Y"}, {"ML", c.s.cfg.MYCALL}, {"BE", "E 0"},
@@ -97,7 +114,7 @@ func (c *conn) allowPeer(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := c.setting(ctx, "CF", "YES "+c.s.cfg.Peer, "NONE"); err != nil {
+	if err := c.setting(ctx, "CF", c.allowedCalls(), "NONE"); err != nil {
 		return err
 	}
 	xo, err := c.command(ctx, 0x4f, "XO", false)

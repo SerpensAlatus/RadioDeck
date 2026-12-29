@@ -2,14 +2,14 @@
 
 First mailbox and attachment prototype for the native PK-232 AX.25 backend.
 It is disabled by default; add `-bbs-dir /path/to/private/mailbox` to an
-existing native station command with `-native-tx` and loopback HTTP.
+existing native station command with `-native-tx`. Omit `-ax25-peer` for open BBS access by any callsign. ARM verifies CFROM ALL; DISARM restores CFROM NONE.
 The operator must still ARM the radio. No automatic ARM or outbound connection
 is performed. Inbound and outbound connected peers may explicitly request the
 service. Ordinary chat is not interpreted as a mailbox command.
 
 Open Terminal → Mailbox & Dateien to send a request, upload a small file to
 another RadioDeck BBS, or view/download local received messages and attachments.
-The local mailbox HTTP endpoint is loopback-only; keep it off public proxies.
+Set `-listen 192.168.1.10:8767` (replace the IP with your Pi LAN address) for LAN administration. The cockpit has no authentication; every trusted LAN client can administer the station. Keep it off public proxies and untrusted networks.
 The station callsign is not an authentication mechanism. Radio contents are
 not confidential.
 

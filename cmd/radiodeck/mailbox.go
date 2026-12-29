@@ -5,7 +5,6 @@ import (
  "encoding/json"
  "log"
  "mime"
- "net"
  "net/http"
  "strings"
  "sync/atomic"
@@ -92,16 +91,10 @@ func (w *mailboxWorker) run(radio *nativeax25.Session) {
 }
 
 // The station cockpit has no authentication. Restrict mailbox contents to
-// direct loopback requests, matching native TNC control's existing boundary.
+// direct trusted LAN or loopback requests, matching native TNC control.
 func mailboxHandler(store *bbs.Store, stationCall ...func() string) http.HandlerFunc {
  return func(w http.ResponseWriter,r *http.Request) {
-  host,_,err:=net.SplitHostPort(r.RemoteAddr)
-  ip:=net.ParseIP(host)
-  if err!=nil || ip==nil || !ip.IsLoopback() {http.Error(w,"loopback only",403);return}
-  requestHost:=r.Host
-  if h,_,e:=net.SplitHostPort(requestHost);e==nil {requestHost=h}
-  requestIP:=net.ParseIP(strings.Trim(requestHost,"[]"))
-  if !strings.EqualFold(requestHost,"localhost") && (requestIP==nil || !requestIP.IsLoopback()) {http.Error(w,"loopback host only",403);return}
+  if !privateRequest(r) {http.Error(w,"Private LAN only",403);return}
   w.Header().Set("Cache-Control","no-store")
   w.Header().Set("X-Content-Type-Options","nosniff")
   if store==nil {http.Error(w,"mailbox disabled",404);return}
