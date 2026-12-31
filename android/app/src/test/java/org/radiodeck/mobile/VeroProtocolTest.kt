@@ -42,6 +42,25 @@ class VeroProtocolTest {
         assertTrue(decoded.command); assertEquals(0x3f, decoded.control)
         assertNull(Ax25.decode(ByteArray(14)))
     }
+    @Test fun idleAndResetDoNotTransmitWithoutNewUserConnect() {
+        var now = 0L
+        val frames = mutableListOf<ByteArray>()
+        val session = Ax25Session({"DG2GSV"}, { frames.add(it); true }, {}, { _, _ -> }, {}, { now })
+        val unsolicited = Ax25.decode(Ax25.encode("DG2GSV", "DG3GMS", 0x3f, true))!!
+        session.receive(unsolicited)
+        session.tick()
+        assertTrue(frames.isEmpty())
+        assertTrue(session.open("DG3GMS"))
+        assertTrue(session.hasTraffic)
+        session.tick()
+        assertEquals(1, frames.size)
+        session.reset("Bluetooth verloren")
+        now = 30000
+        session.receive(unsolicited)
+        session.tick()
+        assertFalse(session.hasTraffic)
+        assertEquals(1, frames.size)
+    }
     @Test fun connectRequiresPeerUaAndSendRequiresPeerRr() {
         var now = 0L
         val frames = mutableListOf<ByteArray>()

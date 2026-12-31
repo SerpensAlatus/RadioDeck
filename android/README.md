@@ -1,6 +1,6 @@
 # RadioDeck Mobile — VERO field-test branch
 
-Version 0.1.0-alpha.5 is an experimental **real-hardware** build based on the
+Version 0.1.0-alpha.6 is an experimental **real-hardware** build based on the
 published Android alpha.1 source. The separate unpublished desktop alpha.2 is
 not merged here. No simulated responses are shown by the app.
 
@@ -14,15 +14,18 @@ not merged here. No simulated responses are shown by the app.
 - Check stored-channel RX frequency, raw RSSI (0–15), battery percentage, and
   RX/TX status. Unsupported measurements stay blank. The channel value is not
   asserted to be live VFO frequency.
-- RX monitoring can parse direct AX.25 UI frames without enabling app TX.
-- Enter your licensed callsign under Setup before enabling TX. Enable TX
-  only on a suitable amateur packet channel after checking the radio.
+- The RX meter shows the radio's raw 0–15 RSSI, not calibrated S-units.
+- RX monitoring parses direct AX.25 UI frames without starting an outbound session.
+- Enter your licensed callsign under Setup and check the radio is on a suitable
+  amateur packet channel before selecting Verbinden or Senden.
 - Enter a remote callsign under Terminal and choose Verbinden. A session is
   marked connected only after receiving its UA response. Send up to 127 UTF-8
   bytes per text message; a line appears as sent after a corresponding remote ACK.
   UI and information frames carry PID F0. Unconfirmed packets do not appear sent.
-- Turn TX off to abort. Going into the background closes the BLE connection and
-  disarms TX rather than leaving autonomous RF transmissions running.
+- Abort a pending connect with Abbrechen. A temporary Bluetooth failure triggers
+  up to five reconnect attempts in the foreground, without restoring any previous
+  AX.25 session or queued traffic. The display stays awake while connecting or
+  connected. Going into the background cancels retries and closes Bluetooth.
 
 The first driver handles direct modulo-8 AX.25 sessions with a window of one,
 bounded retransmissions and simple RR/RNR/REJ handling. Hardware

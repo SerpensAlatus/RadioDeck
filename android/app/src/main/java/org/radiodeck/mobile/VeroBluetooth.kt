@@ -33,8 +33,16 @@ internal class VeroBluetooth(
         private set
     var connecting by mutableStateOf(false)
         private set
-    var txEnabled by mutableStateOf(false)
-        private set
+    val diagnostics = mutableStateListOf<String>()
+    private var selectedAddress: String? = null
+    private var selectedClassic = true
+    private var previouslyReady = false
+    private var retryCount = 0
+    private var readySince = 0L
+    private var lastStatusPoll = 0L
+    private val reconnectTask = Runnable {
+        selectedAddress?.let { beginConnect(it, selectedClassic) }
+    }
     var status by mutableStateOf<VeroProtocol.Status?>(null)
         private set
     var battery by mutableStateOf<Int?>(null)
@@ -75,17 +83,25 @@ internal class VeroBluetooth(
             if (deadline != 0L && now >= deadline) {
                 val request = waiting
                 if (!ready || writing || request?.op == VeroProtocol.SEND) {
-                    disconnect("Bluetooth-Protokoll Timeout"); return
+                    fail("Bluetooth-Protokoll Timeout (Kommando ${request?.op ?: "Verbindungsaufbau"})"); return
                 }
+                record("Keine Antwort auf Kommando ${request?.op ?: "?"}")
                 waiting = null; deadline = 0
             }
             if (ready) {
-                if (now - lastStatus > 6000) status = null
-                if (now - lastStatus > 2000 && waiting == null && queue.isEmpty()) enqueue(VeroProtocol.STATUS)
+                val statusAge = now - maxOf(lastStatus, readySince)
+                if (statusAge > 6000) status = null
+                if (statusAge > 15000) { fail("Keine VERO-Statusantwort seit 15 s"); return }
+                if (now - readySince > 20000 && statusAge < 6000) retryCount = 0
+                // Always poll even when notifications arrive; a keepalive is a read, not RF TX.
+                if (now - lastStatusPoll > 1800 && waiting == null && !writing && queue.isEmpty()) {
+                    lastStatusPoll = now
+                    enqueue(VeroProtocol.STATUS)
+                }
                 if (now - lastBatteryPoll > 30000 && waiting == null && queue.isEmpty()) {
                     lastBatteryPoll = now; enqueue(VeroProtocol.BATTERY, byteArrayOf(0,4))
                 }
-                if (txEnabled) session.tick()
+                if (ownCall() != "N0CALL") session.tick()
                 syncSession()
             }
             pump()
@@ -95,30 +111,41 @@ internal class VeroBluetooth(
     private fun syncSession() {
         sessionPeer = session.peer; sessionConnected = session.connected; sessionBusy = session.busy
     }
-    fun enableTx(enabled: Boolean) {
-        if (!enabled) {
-            txEnabled = false
-            // Abort the link rather than completing a queued transmission after TX is disabled.
-            if (framePending || waiting?.op == VeroProtocol.SEND) {
-                disconnect("TX gesperrt – Funkverbindung zur Sicherheit getrennt"); return
-            }
-            queue.removeAll { it.op == VeroProtocol.SEND }
-            session.reset("TX gesperrt"); syncSession()
-        } else if (ready && ownCall() != "N0CALL") txEnabled = true
+    val canEditCallsign: Boolean get() = session.peer == null && !session.hasTraffic && !framePending
+    fun openPeer(target: String) = (ready && !framePending && session.open(target)).also { syncSession() }
+    fun closePeer() = (ready && session.close()).also { syncSession() }
+    fun cancelConnect(): Boolean {
+        if (session.peer == null || session.connected) return false
+        session.reset("Verbindungsversuch abgebrochen")
+        queue.removeAll { it.op == VeroProtocol.SEND }
+        if (waiting?.op != VeroProtocol.SEND) framePending = false
+        syncSession()
+        return true
     }
-    fun openPeer(target: String) = (ready && txEnabled && session.open(target)).also { syncSession() }
-    fun closePeer() = (ready && txEnabled && session.close()).also { syncSession() }
-    fun sendText(text: String) = (ready && txEnabled && session.send(text)).also { syncSession() }
+    fun sendText(text: String) = (ready && session.send(text)).also { syncSession() }
+    private fun record(message: String) {
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
+        diagnostics.add(0, "$time  $message")
+        while (diagnostics.size > 12) diagnostics.removeAt(diagnostics.lastIndex)
+    }
     fun connect(address: String, useClassic: Boolean = true) {
         disconnect()
+        selectedAddress = address
+        selectedClassic = useClassic
+        previouslyReady = false
+        retryCount = 0
+        beginConnect(address, useClassic)
+    }
+    private fun beginConnect(address: String, useClassic: Boolean) {
+        record("Verbindungsaufbau: " + if (useClassic) "Classic SPP" else "BLE")
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
-        if (adapter == null) { state = "Bluetooth fehlt"; return }
+        if (adapter == null) { fail("Bluetooth fehlt", false); return }
         try {
             val device = adapter.getRemoteDevice(address)
             connecting = true
             if (useClassic) {
                 if (device.bondState != BluetoothDevice.BOND_BONDED) {
-                    disconnect("Für Classic zuerst das Funkgerät in Android koppeln"); return
+                    fail("Für Classic zuerst das Funkgerät in Android koppeln", false); return
                 }
                 runCatching { adapter.cancelDiscovery() }
                 state = "Classic SPP: Verbindung wird aufgebaut …"
@@ -129,7 +156,7 @@ internal class VeroBluetooth(
                         mtu = 247; deadline = 0; enqueue(VeroProtocol.INFO, byteArrayOf(3)); pump()
                     } } },
                     { frame -> handler.post { if (classic === link) handle(frame) } },
-                    { error -> handler.post { if (classic === link) disconnect(error) } })
+                    { error -> handler.post { if (classic === link) fail(error) } })
                 classic = link
                 deadline = SystemClock.elapsedRealtime() + 25000
                 link.start()
@@ -138,19 +165,41 @@ internal class VeroBluetooth(
             }
             state = "BLE: Bluetooth-Verbindung wird aufgebaut …"
             gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-            if (gatt == null) { disconnect("GATT nicht verfügbar"); return }
+            if (gatt == null) { fail("GATT nicht verfügbar"); return }
             deadline = SystemClock.elapsedRealtime() + 15000
             handler.post(tick)
-        } catch (_: Exception) { disconnect("Bluetooth-Verbindung fehlgeschlagen") }
+        } catch (e: Exception) { fail("Bluetooth-Verbindung fehlgeschlagen: ${e.javaClass.simpleName}") }
     }
     fun disconnect(reason: String = "Kein Funkgerät verbunden") {
+        if (ready || connecting) record(reason)
+        handler.removeCallbacks(reconnectTask)
+        selectedAddress = null
+        previouslyReady = false
+        retryCount = 0
+        clearLink(reason)
+    }
+    private fun fail(reason: String, retry: Boolean = true) {
+        record(reason)
+        clearLink(reason)
+        if (retry && previouslyReady && selectedAddress != null && retryCount < 5) {
+            retryCount++
+            val delay = (retryCount * 2L).coerceAtMost(10L)
+            connecting = true
+            state = "$reason · Neuverbindung $retryCount/5 in ${delay}s"
+            handler.removeCallbacks(reconnectTask)
+            handler.postDelayed(reconnectTask, delay * 1000)
+        } else {
+            selectedAddress = null
+        }
+    }
+    private fun clearLink(reason: String) {
         handler.removeCallbacks(tick)
         val old = gatt; gatt = null
         val oldClassic = classic; classic = null; oldClassic?.close()
         runCatching { old?.disconnect(); old?.close() }
         writer = null; queue.clear(); waiting = null; writing = false; deadline = 0; mtu = 23
-        framePending = false; fragments.clear(); ready = false; connecting = false; txEnabled = false
-        radioName = null; status = null; battery = null; rxHz = null; channelHz = null; lastStatus = 0; lastChannel = -1
+        framePending = false; fragments.clear(); ready = false; connecting = false
+        radioName = null; status = null; battery = null; rxHz = null; channelHz = null; lastStatus = 0; lastStatusPoll = 0; readySince = 0; lastChannel = -1
         session.reset("Kein AX.25-Link"); syncSession(); state = reason
     }
     private fun current(g: BluetoothGatt, block: () -> Unit) {
@@ -159,16 +208,16 @@ internal class VeroBluetooth(
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, result: Int, newState: Int) = current(g) {
             if (result != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
-                disconnect("Bluetooth getrennt (Status $result)")
+                fail("Bluetooth getrennt (Status $result)")
             } else if (newState == BluetoothProfile.STATE_CONNECTED) {
                 state = "Bluetooth verbunden, VERO-Dienst wird geprüft …"
                 deadline = SystemClock.elapsedRealtime() + 10000
-                if (!g.requestMtu(247)) if (!g.discoverServices()) disconnect("GATT-Dienstsuche fehlgeschlagen")
+                if (!g.requestMtu(247)) if (!g.discoverServices()) fail("GATT-Dienstsuche fehlgeschlagen")
             }
         }
         override fun onMtuChanged(g: BluetoothGatt, value: Int, result: Int) = current(g) {
             if (result == BluetoothGatt.GATT_SUCCESS) mtu = value
-            if (!g.discoverServices()) disconnect("GATT-Dienstsuche fehlgeschlagen")
+            if (!g.discoverServices()) fail("GATT-Dienstsuche fehlgeschlagen")
         }
         override fun onServicesDiscovered(g: BluetoothGatt, result: Int) = current(g) {
             val service = g.getService(SERVICE)
@@ -176,24 +225,24 @@ internal class VeroBluetooth(
             val notify = service?.getCharacteristic(NOTIFY)
             val descriptor = notify?.getDescriptor(CCCD)
             if (result != BluetoothGatt.GATT_SUCCESS || writer == null || notify == null || descriptor == null) {
-                disconnect("VERO-GATT-Dienst nicht gefunden")
+                fail("VERO-GATT-Dienst nicht gefunden")
             } else if (!g.setCharacteristicNotification(notify, true)) {
-                disconnect("Benachrichtigungen nicht verfügbar")
+                fail("Benachrichtigungen nicht verfügbar")
             } else {
                 @Suppress("DEPRECATION")
                 descriptor.value = if (notify.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0)
                     BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
                 @Suppress("DEPRECATION")
-                if (!g.writeDescriptor(descriptor)) disconnect("GATT-Abonnement fehlgeschlagen")
+                if (!g.writeDescriptor(descriptor)) fail("GATT-Abonnement fehlgeschlagen")
             }
         }
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, result: Int) = current(g) {
-            if (result != BluetoothGatt.GATT_SUCCESS) disconnect("GATT-Abonnement abgelehnt")
+            if (result != BluetoothGatt.GATT_SUCCESS) fail("GATT-Abonnement abgelehnt")
             else { deadline = 0; enqueue(VeroProtocol.INFO, byteArrayOf(3)); pump() }
         }
         override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, result: Int) = current(g) {
             writing = false
-            if (result != BluetoothGatt.GATT_SUCCESS) disconnect("Bluetooth-Schreibfehler $result")
+            if (result != BluetoothGatt.GATT_SUCCESS) fail("Bluetooth-Schreibfehler $result")
             else {
                 if (waiting?.reply == false) { waiting = null; deadline = 0 }
                 else if (waiting == null) deadline = 0
@@ -220,14 +269,13 @@ internal class VeroBluetooth(
         if (link == null && (g == null || ch == null)) return
         if (waiting != null || writing || queue.isEmpty()) return
         val request = queue.removeFirst()
-        if (request.op == VeroProtocol.SEND && !txEnabled) return
         waiting = request; writing = true; deadline = SystemClock.elapsedRealtime() + 5000
         if (link != null) {
             val accepted = link.write(VeroProtocol.command(request.op, request.payload)) { ok ->
                 handler.post {
                     if (classic === link) {
                         writing = false
-                        if (!ok) disconnect("RFCOMM Schreibfehler")
+                        if (!ok) fail("RFCOMM Schreibfehler")
                         else {
                             if (waiting?.reply == false) { waiting = null; deadline = 0 }
                             else if (waiting == null) deadline = 0
@@ -236,7 +284,7 @@ internal class VeroBluetooth(
                     }
                 }
             }
-            if (!accepted) disconnect("RFCOMM Schreibvorgang konnte nicht gestartet werden")
+            if (!accepted) fail("RFCOMM Schreibvorgang konnte nicht gestartet werden")
             return
         }
         if (g == null || ch == null) return
@@ -245,11 +293,11 @@ internal class VeroBluetooth(
         ch.writeType = if (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
             BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         @Suppress("DEPRECATION")
-        if (!g.writeCharacteristic(ch)) disconnect("GATT Schreibvorgang konnte nicht gestartet werden")
+        if (!g.writeCharacteristic(ch)) fail("GATT Schreibvorgang konnte nicht gestartet werden")
     }
     private fun sendFrame(frame: ByteArray): Boolean {
         val s = status ?: return false
-        if (!ready || !txEnabled || framePending || waiting != null || writing || queue.isNotEmpty() ||
+        if (!ready || ownCall() == "N0CALL" || framePending || waiting != null || writing || queue.isNotEmpty() ||
             s.tx || s.rx || s.rssi != 0 || SystemClock.elapsedRealtime() - lastStatus > 6000) return false
         val limit = (mtu - 3 - 4 - 1).coerceIn(1, 200)
         VeroProtocol.fragments(frame, limit).forEach { enqueue(VeroProtocol.SEND, it) }
@@ -280,7 +328,7 @@ internal class VeroBluetooth(
         waiting = null; deadline = if (writing) SystemClock.elapsedRealtime() + 5000 else 0
         if (VeroProtocol.u(data[0]) != 0) {
             if (m.op == VeroProtocol.INFO || m.op == VeroProtocol.SEND) {
-                disconnect("VERO-Kommando ${m.op} abgelehnt (${VeroProtocol.u(data[0])})"); return
+                fail("VERO-Kommando ${m.op} abgelehnt (${VeroProtocol.u(data[0])})"); return
             }
             pump(); return
         }
@@ -289,9 +337,12 @@ internal class VeroBluetooth(
             VeroProtocol.INFO -> {
                 val id = VeroProtocol.number(payload,1,2)?.toInt()
                 val model = VeroProtocol.radioModel(id)
-                if (model == null) { disconnect("Unbekannte VERO-Hardware: $id"); return }
+                if (model == null) { fail("Unbekannte VERO-Hardware: $id", false); return }
                 radioName = model
-                ready = true; connecting = false; state = "$radioName · " + (if (classic != null) "Classic SPP" else "BLE") + " · Protokoll bestätigt"
+                ready = true; connecting = false; previouslyReady = true
+                readySince = SystemClock.elapsedRealtime(); lastStatusPoll = readySince
+                state = "$radioName · " + (if (classic != null) "Classic SPP" else "BLE") + " · Protokoll bestätigt"
+                record("VERO bestätigt: $model (ID $id)")
                 enqueue(VeroProtocol.SUBSCRIBE, byteArrayOf(1,2,14), false)
                 enqueue(VeroProtocol.STATUS)
                 enqueue(VeroProtocol.BATTERY,byteArrayOf(0,4)); lastBatteryPoll = SystemClock.elapsedRealtime()
@@ -318,7 +369,7 @@ internal class VeroBluetooth(
     private fun incoming(payload: ByteArray) {
         val bytes = fragments.accept(payload) ?: return
         val frame = Ax25.decode(bytes) ?: return
-        if (txEnabled) session.receive(frame)
+        if (ownCall() != "N0CALL") session.receive(frame)
         // Independently show monitored UI frames without pretending a session exists.
         if (frame.control and 0xef == 3 && frame.info.isNotEmpty())
             onRx(frame.from, "[UI an ${frame.to}] " + frame.info.toString(Charsets.UTF_8))

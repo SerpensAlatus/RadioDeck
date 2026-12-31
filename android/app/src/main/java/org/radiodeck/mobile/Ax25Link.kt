@@ -41,8 +41,8 @@ internal object Ax25 {
     }
 }
 
-/** No automatic outbound session or transmission until the operator explicitly enables TX
- * and requests a connection. Retries are bounded and session state is cleared on link loss. */
+/** No outbound session without an explicit connection request from the operator.
+ * Retries are bounded and session state is cleared on link loss. */
 internal class Ax25Session(
     private val own: () -> String,
     private val transmit: (ByteArray) -> Boolean,
@@ -65,6 +65,7 @@ internal class Ax25Session(
     private var tries = 0
     private var closing = false
     private val replies = ArrayDeque<ByteArray>()
+    val hasTraffic: Boolean get() = pending != null || replies.isNotEmpty()
     private fun signal(s: String) = onState(s)
     private fun frame(c: Int, command: Boolean, info: ByteArray = byteArrayOf()) =
         Ax25.encode(requireNotNull(peer), own(), c, command, info)

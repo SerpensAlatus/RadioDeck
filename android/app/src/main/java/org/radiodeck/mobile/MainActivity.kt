@@ -1,6 +1,8 @@
 package org.radiodeck.mobile
 
 import android.os.Bundle
+import android.app.Activity
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
 import androidx.activity.compose.setContent
@@ -8,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -23,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -67,6 +71,12 @@ private enum class Page(val label: String, val symbol: String) {
 @Composable
 private fun RadioDeck(discovery: BluetoothDiscovery, model: MobileModel = viewModel()) {
     var page by rememberSaveable { mutableStateOf(Page.Terminal) }
+    val window = (LocalContext.current as? Activity)?.window
+    val keepScreenOn = model.radio.ready || model.radio.connecting
+    DisposableEffect(window, keepScreenOn) {
+        if (keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { if (keepScreenOn) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
     val permissionRequest = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -101,11 +111,11 @@ private fun RadioDeck(discovery: BluetoothDiscovery, model: MobileModel = viewMo
                 Column(Modifier.weight(1f)) {
                     Text("RadioDeck", color = mint, fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.headlineMedium)
-                    Text(model.callsign + "  ·  Mobile 0.1.0 α5", color = quiet,
+                    Text(model.callsign + "  ·  Mobile 0.1.0 α6", color = quiet,
                         style = MaterialTheme.typography.labelMedium)
                 }
                 Surface(color = panel, shape = MaterialTheme.shapes.small) {
-                    Text(if (model.radio.ready) "VERO LIVE" else "OFFLINE", color = if (model.radio.ready) mint else amber, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    Text(if (model.radio.ready) "VERO LIVE" else if (model.radio.connecting) "VERBINDE" else "OFFLINE", color = if (model.radio.ready) mint else amber, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
             }
@@ -129,33 +139,82 @@ private fun RadioDeck(discovery: BluetoothDiscovery, model: MobileModel = viewMo
 private fun StatusStrip(model: MobileModel) {
     val radio = model.radio
     val status = radio.status
+    val lcd = Color(0xFF0B151A)
+    val lcdText = Color(0xFFB6F4DC)
+    val mutedLcd = Color(0xFF799A92)
+    val isVfo = radio.rxHz != null && radio.rxHz != radio.channelHz
+    val frequency = if (status != null) radio.rxHz ?: radio.channelHz else null
+    val activity = when {
+        status?.tx == true -> "TX"
+        status?.rx == true -> "RX"
+        status != null -> "STBY"
+        radio.connecting -> "LINK"
+        else -> "OFF"
+    }
+    val activityColor = when (activity) {
+        "TX" -> Color(0xFFFF766D)
+        "RX" -> mint
+        else -> mutedLcd
+    }
     Card(colors = CardDefaults.cardColors(containerColor = panel)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxWidth().padding(8.dp).background(lcd, RoundedCornerShape(14.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(radio.radioName ?: "VERO", color = lcdText, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelLarge)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(color = activityColor.copy(alpha = 0.16f), shape = RoundedCornerShape(4.dp)) {
+                        Text(activity, color = activityColor, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium)
+                    }
+                    val battery = radio.battery
+                    Text(battery?.let { "$it%" } ?: "—%", color = lcdText, style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.width(32.dp).height(11.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        repeat(5) { i ->
+                            Box(Modifier.weight(1f).fillMaxHeight().background(
+                                if (battery != null && battery > i * 20) lcdText else Color(0xFF263B3D), RoundedCornerShape(1.dp)))
+                        }
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Bottom) {
+                Text(frequency?.let { String.format(Locale.ROOT, "%.5f", it / 1e6) } ?: "---.-----",
+                    fontFamily = FontFamily.Monospace, fontSize = 34.sp, color = lcdText,
+                    letterSpacing = (-1).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text("MHz", fontSize = 13.sp, color = mutedLcd, modifier = Modifier.padding(bottom = 5.dp))
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    Text("FUNKGERÄT", style = MaterialTheme.typography.labelSmall, color = quiet)
-                    Text(radio.radioName ?: "Offline", color = if (radio.ready) mint else quiet)
-                }
-                Column {
-                    Text("S-METER", style = MaterialTheme.typography.labelSmall, color = quiet)
-                    Text(status?.let { "${it.rssi}/15" } ?: "—", color = mint)
-                }
-                Column {
-                    Text("AKKU", style = MaterialTheme.typography.labelSmall, color = quiet)
-                    Text(radio.battery?.let { "$it %" } ?: "—", color = mint)
-                }
+                Text(if (isVfo) "VFO RX" else "KANAL RX" + (status?.let { " · CH ${it.channel}" } ?: ""),
+                    color = mutedLcd, style = MaterialTheme.typography.labelSmall)
+                Text("S-METER", color = mutedLcd, style = MaterialTheme.typography.labelSmall)
             }
-            if (status != null) LinearProgressIndicator(progress = { status.rssi / 15f }, modifier = Modifier.fillMaxWidth())
-            Text("Kanal-RX: " + (radio.channelHz?.let { String.format(Locale.ROOT, "%.5f MHz", it / 1e6) } ?: "—") +
-                "  ·  " + (status?.let { if (it.tx) "TX" else if (it.rx) "RX" else "Bereit" } ?: "—"),
-                color = quiet, style = MaterialTheme.typography.bodyMedium)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Switch(checked = radio.txEnabled, onCheckedChange = radio::enableTx,
-                    enabled = radio.ready && model.callsign != "N0CALL")
-                Text(if (radio.txEnabled) "TX freigegeben" else "TX gesperrt", color = if (radio.txEnabled) mint else amber)
-            }
+            SignalMeter(status?.rssi)
         }
     }
+}
+
+@Composable
+private fun SignalMeter(rssi: Int?) {
+    val level = rssi?.coerceIn(0, 15)
+    Row(Modifier.fillMaxWidth().height(16.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        repeat(15) { i ->
+            val fill = when {
+                level == null || i >= level -> Color(0xFF263B3D)
+                i >= 12 -> Color(0xFFFF866A)
+                i >= 9 -> amber
+                else -> mint
+            }
+            Box(Modifier.weight(1f).fillMaxHeight().background(fill, RoundedCornerShape(2.dp)))
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        for (tick in listOf("0", "5", "10", "15")) {
+            Text(tick, fontFamily = FontFamily.Monospace, color = quiet, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+    Text(level?.let { "RSSI $it / 15" } ?: "RSSI —", color = quiet, style = MaterialTheme.typography.labelSmall)
 }
 
 @Composable
@@ -174,9 +233,9 @@ private fun TerminalPage(model: MobileModel) {
             )
             if (model.peer == null) Button(
                 onClick = { model.connect(target) },
-                enabled = model.radio.ready && model.radio.txEnabled && normalizeCallsign(target) != null
+                enabled = model.radio.ready && model.callsign != "N0CALL" && normalizeCallsign(target) != null
             ) { Text("Verbinden") }
-            else OutlinedButton(enabled = model.radio.sessionConnected && !model.radio.sessionBusy, onClick = model::disconnect) { Text("Trennen") }
+            else OutlinedButton(enabled = !model.radio.sessionConnected || !model.radio.sessionBusy, onClick = model::disconnect) { Text(if (model.radio.sessionConnected) "Trennen" else "Abbrechen") }
         }
         Text(if (!model.radio.ready) "Funkgerät unter Geräte verbinden." else model.radio.sessionState,
             color = quiet, style = MaterialTheme.typography.bodySmall)
@@ -305,6 +364,11 @@ private fun DevicesPage(discovery: BluetoothDiscovery, model: MobileModel, onSca
             }
         }
         item { Text("VR-N76 / VR-N7500 · experimenteller Classic-/BLE-Treiber. Vorher andere Funk-Apps trennen.", color = quiet) }
+        if (radio.diagnostics.isNotEmpty()) item {
+            HorizontalDivider()
+            Text("Bluetooth-Protokoll", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 8.dp))
+            radio.diagnostics.forEach { line -> Text(line, color = quiet, style = MaterialTheme.typography.bodySmall) }
+        }
     }
 }
 
@@ -326,14 +390,14 @@ private fun SettingsPage(model: MobileModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Stationsprofil", style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(call, { call = it.take(10) }, Modifier.fillMaxWidth(),
-            label = { Text("Eigenes Rufzeichen / SSID") }, singleLine = true, enabled = model.peer == null && !model.radio.txEnabled)
-        Button(onClick = { model.saveCallsign(call) }, enabled = model.peer == null && !model.radio.txEnabled && normalizeCallsign(call) != null) { Text("Speichern") }
+            label = { Text("Eigenes Rufzeichen / SSID") }, singleLine = true, enabled = model.peer == null && model.radio.canEditCallsign)
+        Button(onClick = { model.saveCallsign(call) }, enabled = model.peer == null && model.radio.canEditCallsign && normalizeCallsign(call) != null) { Text("Speichern") }
         if (model.feedback.isNotBlank()) Text(model.feedback, color = quiet)
         HorizontalDivider()
         Text("Betriebsmodus", fontWeight = FontWeight.Medium)
-        Text("Experimenteller VERO-Funkbetrieb. TX muss bewusst aktiviert werden. Keine automatische Position oder Internetverbindung.", color = quiet)
+        Text("Experimenteller VERO-Funkbetrieb. Verbinden und Senden starten Funkverkehr. Bluetooth-Neuverbindungen starten keinen AX.25-Link. Keine automatische Position oder Internetverbindung.", color = quiet)
         HorizontalDivider()
-        Text("RadioDeck Mobile 0.1.0-alpha.5", fontWeight = FontWeight.Medium)
+        Text("RadioDeck Mobile 0.1.0-alpha.6", fontWeight = FontWeight.Medium)
         Text("Experimentelle Software ohne Gewährleistung. Quellcode: github.com/SerpensAlatus/RadioDeck", color = quiet)
         OutlinedButton(onClick = { showLicense = true }) { Text("GPLv2-Lizenz") }
     }

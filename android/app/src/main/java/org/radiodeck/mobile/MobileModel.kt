@@ -52,7 +52,7 @@ class MobileModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveCallsign(value: String): Boolean {
-        if (peer != null || radio.txEnabled) { feedback = "Zuerst die AX.25-Verbindung trennen."; return false }
+        if (!radio.canEditCallsign) { feedback = "Zuerst die AX.25-Verbindung trennen."; return false }
         val call = normalizeCallsign(value)
         if (call == null) { feedback = "Ungültiges Rufzeichen/SSID."; return false }
         callsign = call
@@ -62,10 +62,10 @@ class MobileModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun connect(value: String) {
-        feedback = if (radio.openPeer(value)) "" else "Funkgerät, TX-Freigabe und gültige Rufzeichen prüfen."
+        feedback = if (radio.openPeer(value)) "" else "Funkgerät und gültige, unterschiedliche Rufzeichen prüfen."
     }
     fun disconnect() {
-        if (!radio.closePeer()) feedback = "Verbindung ist noch nicht trennbereit. TX-Freigabe ausschalten zum Abbrechen."
+        if (!radio.cancelConnect() && !radio.closePeer()) feedback = "Verbindung ist noch nicht trennbereit."
     }
     fun send(value: String): Boolean {
         val ok = radio.sendText(value)

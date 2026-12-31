@@ -97,7 +97,7 @@ internal class ClassicVeroLink(
                     if (count > 0) decoder.feed(buffer.copyOf(count)).forEach(onData)
                 }
             } catch (e: Exception) {
-                if (!closed) onError("RFCOMM getrennt: ${e.javaClass.simpleName}")
+                if (!closed) onError("RFCOMM getrennt: ${e.javaClass.simpleName}" + (e.message?.take(100)?.let { " · $it" } ?: ""))
             }
         }, "radiodeck-rfcomm").apply { isDaemon = true; start() }
     }
