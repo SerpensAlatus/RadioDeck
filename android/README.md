@@ -1,6 +1,6 @@
 # RadioDeck Mobile — VERO field-test branch
 
-Version 0.1.0-alpha.8 is an experimental **real-hardware** build based on the
+Version 0.1.0-alpha.9 is an experimental **real-hardware** build based on the
 published Android alpha.1 source. The separate unpublished desktop alpha.2 is
 not merged here. No simulated responses are shown by the app.
 
@@ -10,7 +10,7 @@ not merged here. No simulated responses are shown by the app.
   are not accepted as confirmed hardware. Device discovery alone is not a link.
 - Close other radio control apps before connecting. Pair with the Android device
   if required; grant Nearby Devices permissions.
-- Open Geräte, scan, select the paired radio, and try VERO Classic verbinden first. BLE is a separate alternative. Wait for confirmation of GET_DEV_INFO.
+- Open Geräte, scan, select the paired radio, and try VERO Classic verbinden first. BLE is a separate alternative. Classic first tries SDP and then, if Android permits, alternate RFCOMM channels; every channel must respond to read-only GET_DEV_INFO before being accepted. The last confirmed channel is reused within the running process. BLE remains a separate alternative.
 - Check stored-channel RX frequency, raw RSSI (0–15), battery percentage, and
   RX/TX status. Unsupported measurements stay blank. The channel value is not
   asserted to be live VFO frequency.

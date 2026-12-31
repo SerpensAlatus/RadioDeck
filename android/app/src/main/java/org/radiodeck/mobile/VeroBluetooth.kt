@@ -252,6 +252,7 @@ internal class VeroBluetooth(
     }
     fun connect(address: String, useClassic: Boolean = true) {
         disconnect()
+        lastFailure = ""
         selectedAddress = address
         selectedClassic = useClassic
         previouslyReady = false
@@ -306,14 +307,18 @@ internal class VeroBluetooth(
                 state = "Classic SPP: Verbindung wird aufgebaut …"
                 lateinit var link: ClassicVeroLink
                 link = ClassicVeroLink(device,
-                    { handler.post { if (classic === link) {
-                        state = "Classic SPP: VERO-Protokoll wird geprüft …"
-                        mtu = 247; deadline = 0; enqueue(VeroProtocol.INFO, byteArrayOf(3)); pump()
+                    { verified -> handler.post { if (classic === link) {
+                        mtu = 247; deadline = 0
+                        waiting = Request(VeroProtocol.INFO, byteArrayOf(3))
+                        handle(verified)
+                    } } },
+                    { progress -> handler.post { if (classic === link) {
+                        state = progress; record(progress)
                     } } },
                     { frame -> handler.post { if (classic === link) handle(frame) } },
                     { error -> handler.post { if (classic === link) fail(error) } })
                 classic = link
-                deadline = SystemClock.elapsedRealtime() + 25000
+                deadline = SystemClock.elapsedRealtime() + 125000
                 link.start()
                 handler.post(tick)
                 return
@@ -561,7 +566,7 @@ internal class VeroBluetooth(
                 if (model == null) { fail("Unbekannte VERO-Hardware: $id", false); return }
                 radioName = model
                 regularChannelCount = payload.getOrNull(8)?.let { VeroProtocol.u(it) } ?: 0
-                ready = true; connecting = false; previouslyReady = true
+                ready = true; connecting = false; previouslyReady = true; lastFailure = ""
                 readySince = SystemClock.elapsedRealtime(); lastStatusPoll = readySince
                 state = "$radioName · " + (if (classic != null) "Classic SPP" else "BLE") + " · Protokoll bestätigt"
                 record("VERO bestätigt: $model (ID $id)")
