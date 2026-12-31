@@ -28,6 +28,12 @@ internal object VeroProtocol {
         repeat(size) { n = (n shl 8) or u(data[offset + it]).toLong() }
         return n
     }
+    fun radioModel(productId: Int?): String? = when (productId) {
+        1 -> "VR-N7500"
+        // 0x0103 was reported by the paired VR-N76 in the alpha.4 hardware test.
+        2, 0x0103 -> "VR-N76"
+        else -> null
+    }
     data class Status(val tx: Boolean, val rx: Boolean, val rssi: Int, val channel: Int, val region: Int)
     fun status(data: ByteArray): Status? {
         if (data.size < 4) return null

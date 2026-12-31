@@ -288,8 +288,9 @@ internal class VeroBluetooth(
         when (m.op) {
             VeroProtocol.INFO -> {
                 val id = VeroProtocol.number(payload,1,2)?.toInt()
-                if (id != 1 && id != 2) { disconnect("Unbekannte VERO-Hardware: $id"); return }
-                radioName = if (id == 1) "VR-N7500" else "VR-N76"
+                val model = VeroProtocol.radioModel(id)
+                if (model == null) { disconnect("Unbekannte VERO-Hardware: $id"); return }
+                radioName = model
                 ready = true; connecting = false; state = "$radioName · " + (if (classic != null) "Classic SPP" else "BLE") + " · Protokoll bestätigt"
                 enqueue(VeroProtocol.SUBSCRIBE, byteArrayOf(1,2,14), false)
                 enqueue(VeroProtocol.STATUS)

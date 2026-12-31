@@ -1,6 +1,6 @@
 # RadioDeck Mobile — VERO field-test branch
 
-Version 0.1.0-alpha.4 is an experimental **real-hardware** build based on the
+Version 0.1.0-alpha.5 is an experimental **real-hardware** build based on the
 published Android alpha.1 source. The separate unpublished desktop alpha.2 is
 not merged here. No simulated responses are shown by the app.
 

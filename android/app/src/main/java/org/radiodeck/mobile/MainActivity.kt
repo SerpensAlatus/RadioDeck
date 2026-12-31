@@ -101,7 +101,7 @@ private fun RadioDeck(discovery: BluetoothDiscovery, model: MobileModel = viewMo
                 Column(Modifier.weight(1f)) {
                     Text("RadioDeck", color = mint, fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.headlineMedium)
-                    Text(model.callsign + "  ·  Mobile 0.1.0 α4", color = quiet,
+                    Text(model.callsign + "  ·  Mobile 0.1.0 α5", color = quiet,
                         style = MaterialTheme.typography.labelMedium)
                 }
                 Surface(color = panel, shape = MaterialTheme.shapes.small) {
@@ -333,7 +333,7 @@ private fun SettingsPage(model: MobileModel) {
         Text("Betriebsmodus", fontWeight = FontWeight.Medium)
         Text("Experimenteller VERO-Funkbetrieb. TX muss bewusst aktiviert werden. Keine automatische Position oder Internetverbindung.", color = quiet)
         HorizontalDivider()
-        Text("RadioDeck Mobile 0.1.0-alpha.4", fontWeight = FontWeight.Medium)
+        Text("RadioDeck Mobile 0.1.0-alpha.5", fontWeight = FontWeight.Medium)
         Text("Experimentelle Software ohne Gewährleistung. Quellcode: github.com/SerpensAlatus/RadioDeck", color = quiet)
         OutlinedButton(onClick = { showLicense = true }) { Text("GPLv2-Lizenz") }
     }

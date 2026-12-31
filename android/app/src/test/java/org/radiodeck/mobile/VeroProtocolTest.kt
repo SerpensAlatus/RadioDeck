@@ -11,6 +11,16 @@ class VeroProtocolTest {
         assertEquals(2L,VeroProtocol.number(m.data,2,2))
         assertNull(VeroProtocol.parse(byteArrayOf(0,2,0)))
     }
+    @Test fun actualN76ProductId() {
+        val reply = VeroProtocol.parse(byteArrayOf(0, 2, 0x80.toByte(), 4, 0, 1, 1, 3))!!
+        val id = VeroProtocol.number(reply.data.copyOfRange(1, reply.data.size), 1, 2)?.toInt()
+        assertEquals(259, id!!)
+        assertEquals("VR-N76", VeroProtocol.radioModel(id))
+        assertEquals("VR-N76", VeroProtocol.radioModel(2))
+        assertEquals("VR-N7500", VeroProtocol.radioModel(1))
+        assertNull(VeroProtocol.radioModel(260))
+        assertNull(VeroProtocol.radioModel(null))
+    }
     @Test fun fragmentReassembly() {
         val frame = ByteArray(150) { it.toByte() }
         val chunks = VeroProtocol.fragments(frame, 15)
