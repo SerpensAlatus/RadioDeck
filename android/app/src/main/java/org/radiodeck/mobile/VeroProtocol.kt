@@ -9,6 +9,9 @@ internal object VeroProtocol {
     const val BATTERY = 5
     const val SUBSCRIBE = 6
     const val EVENT = 9
+    const val SETTINGS = 10
+    const val WRITE_SETTINGS = 11
+    const val WRITE_CHANNEL = 14
     const val CHANNEL = 13
     const val STATUS = 20
     const val SEND = 31
@@ -34,19 +37,70 @@ internal object VeroProtocol {
         2, 0x0103 -> "VR-N76"
         else -> null
     }
-    data class Status(val tx: Boolean, val rx: Boolean, val rssi: Int, val channel: Int, val region: Int)
+    data class Status(val tx: Boolean, val rx: Boolean, val rssi: Int, val channel: Int, val region: Int, val selectedVfo: Int)
     fun status(data: ByteArray): Status? {
         if (data.size < 4) return null
         val a = u(data[0]); val b = u(data[1]); val c = u(data[2]); val d = u(data[3])
         return Status(a and 0x40 != 0, a and 0x10 != 0, c shr 4,
-            ((d and 0x3c) shl 2) or (b shr 4), ((c and 15) shl 2) or (d shr 6))
+            ((d and 0x3c) shl 2) or (b shr 4), ((c and 15) shl 2) or (d shr 6), (a shr 2) and 3)
     }
-    fun fragments(frame: ByteArray, limit: Int): List<ByteArray> {
+    data class TuningSettings(val channelA: Int, val channelB: Int)
+    fun tuningSettings(data: ByteArray): TuningSettings? {
+        if (data.size < 10) return null
+        return TuningSettings((u(data[0]) shr 4) or (u(data[9]) and 0xf0),
+            (u(data[0]) and 0x0f) or ((u(data[9]) and 0x0f) shl 4))
+    }
+    fun parseSimplexMhz(input: String): Long? = runCatching {
+        val hz = input.trim().replace(',', '.').toBigDecimal().movePointRight(6).longValueExact()
+        hz.takeIf { it in 144000000L..145999999L || it in 430000000L..439999999L }
+    }.getOrNull()
+    fun keypadSlot(settings: TuningSettings, channelCount: Int): Int? {
+        if (channelCount !in 1..252) return null
+        return if (settings.channelA in channelCount..253) settings.channelA else 252
+    }
+    fun simplexVfoRecord(record: ByteArray, slot: Int, channelCount: Int, hz: Long): ByteArray? {
+        if (channelCount !in 1..252 || slot !in channelCount..253 ||
+            record.size < 25 || u(record[0]) != slot || u(record[14]) and 0x80 != 0 ||
+            (hz !in 144000000L..145999999L && hz !in 430000000L..439999999L)) return null
+        // Preserve the radio's other flags, power, bandwidth, lock and name; never edit a regular memory.
+        val next = record.copyOf(25)
+        for (off in listOf(1, 5)) repeat(4) { i -> next[off+i] = (hz shr ((3-i)*8)).toByte() }
+        for (i in 9..12) next[i] = 0 // Simplex FM without access tones.
+        return next
+    }
+    fun selectVfoA(raw: ByteArray, slot: Int, channelCount: Int): ByteArray? {
+        if (raw.size < 10 || channelCount !in 1..252 || slot !in channelCount..253) return null
+        val next = raw.copyOf()
+        next[0] = ((u(raw[0]) and 0x0f) or ((slot and 15) shl 4)).toByte()
+        next[9] = ((u(raw[9]) and 0x0f) or (slot and 0xf0)).toByte()
+        // Stop scan and focus A if dual watch was already enabled. Preserve all unrelated bits.
+        val existingMode = (u(raw[1]) shr 4) and 3
+        next[1] = ((u(raw[1]) and 0x4f) or (if (existingMode != 0) 0x10 else 0)).toByte()
+        return next
+    }
+    fun readbackMatches(record: ByteArray, slot: Int, hz: Long): Boolean =
+        record.size >= 25 && u(record[0]) == slot && number(record, 1, 4) == hz &&
+            number(record, 5, 4) == hz && (9..12).all { u(record[it]) == 0 }
+    fun transmitChannel(status: Status, settings: TuningSettings?): Int? {
+        // The RX channel may come from the other VFO in dual watch.
+        val selected = when (status.selectedVfo) {
+            0 -> settings?.channelA ?: status.channel
+            1 -> settings?.channelA
+            2 -> settings?.channelB
+            else -> null
+        }
+        // Never silently send on a different channel than the displayed RX channel.
+        return selected?.takeIf { it == status.channel && it in 0..253 }
+    }
+    fun fragments(frame: ByteArray, limit: Int, channel: Int? = null): List<ByteArray> {
         require(frame.isNotEmpty() && frame.size <= 330 && limit in 1..240)
         require((frame.size + limit - 1) / limit <= 64)
+        require(channel == null || channel in 0..255)
         return frame.asList().chunked(limit).mapIndexed { i, chunk ->
             val last = (i + 1) * limit >= frame.size
-            byteArrayOf((i or if (last) 0x80 else 0).toByte()) + chunk.toByteArray()
+            val control = i or (if (last) 0x80 else 0) or (if (channel != null) 0x40 else 0)
+            byteArrayOf(control.toByte()) + chunk.toByteArray() +
+                (channel?.let { byteArrayOf(it.toByte()) } ?: byteArrayOf())
         }
     }
     class Fragments {

@@ -21,6 +21,49 @@ class VeroProtocolTest {
         assertNull(VeroProtocol.radioModel(260))
         assertNull(VeroProtocol.radioModel(null))
     }
+    @Test fun simplexFrequencyParsingAndPreservingHiddenVfo() {
+        assertEquals(144950000L, VeroProtocol.parseSimplexMhz("144,950")!!)
+        assertEquals(433500000L, VeroProtocol.parseSimplexMhz("433.500")!!)
+        assertNull(VeroProtocol.parseSimplexMhz("156.8"))
+        val original = ByteArray(25) { 0 }
+        original[0] = 252.toByte()
+        original[13] = 0x52 // keep bandwidth and power flags
+        original[15] = 65
+        val updated = VeroProtocol.simplexVfoRecord(original, 252, 32, 144950000L)!!
+        assertTrue(VeroProtocol.readbackMatches(updated, 252, 144950000L))
+        assertEquals(0x52, VeroProtocol.u(updated[13]))
+        assertEquals(65, VeroProtocol.u(updated[15]))
+        assertNull(VeroProtocol.simplexVfoRecord(original, 2, 32, 144950000L))
+        assertFalse(VeroProtocol.readbackMatches(updated, 252, 145000000L))
+    }
+    @Test fun selectingHiddenVfoPreservesOtherSettings() {
+        val raw = ByteArray(20) { 0 }
+        raw[0] = 0x25; raw[1] = 0x27; raw[9] = 0x03
+        raw[10] = 0x57
+        val select = VeroProtocol.selectVfoA(raw, 252, 32)!!
+        val decoded = VeroProtocol.tuningSettings(select)!!
+        assertEquals(252, decoded.channelA)
+        assertEquals(53, decoded.channelB)
+        assertEquals(0x17, VeroProtocol.u(select[1]))
+        assertEquals(0x57, VeroProtocol.u(select[10]))
+        assertNull(VeroProtocol.selectVfoA(raw, 2, 32))
+    }
+    @Test fun keypadVfoChannelIsExplicitOnTx() {
+        val status = VeroProtocol.status(byteArrayOf(0, 0xc0.toByte(), 0, 0x3c))!!
+        assertEquals(252, status.channel)
+        val frame = Ax25.encode("DG2GSV", "DG3GMS", 0x3f, true)
+        val fragments = VeroProtocol.fragments(frame, 200, VeroProtocol.transmitChannel(status, null))
+        assertEquals(1, fragments.size)
+        assertEquals(0xc0, VeroProtocol.u(fragments.single()[0]))
+        assertEquals(252, VeroProtocol.u(fragments.single().last()))
+        assertArrayEquals(frame, VeroProtocol.Fragments().accept(fragments.single()))
+    }
+    @Test fun dualWatchDoesNotSendOnUnexpectedChannel() {
+        val status = VeroProtocol.status(byteArrayOf(8, 0xc0.toByte(), 0, 0x3c))!!
+        assertNull(VeroProtocol.transmitChannel(status, null))
+        assertNull(VeroProtocol.transmitChannel(status, VeroProtocol.TuningSettings(252, 5)))
+        assertEquals(252, VeroProtocol.transmitChannel(status, VeroProtocol.TuningSettings(5, 252))!!)
+    }
     @Test fun fragmentReassembly() {
         val frame = ByteArray(150) { it.toByte() }
         val chunks = VeroProtocol.fragments(frame, 15)

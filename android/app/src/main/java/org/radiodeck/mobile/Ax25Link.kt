@@ -75,7 +75,7 @@ internal class Ax25Session(
         if (call == own() || own() == "N0CALL") return false
         peer = call; connected = false; closing = false; sendSeq = 0; recvSeq = 0
         schedule(frame(0x3f, true), null)
-        signal("SABM: warte auf UA von $call")
+        signal("SABM: warte auf TNC")
         return true
     }
     private fun schedule(frame: ByteArray, text: String?) {
@@ -151,7 +151,10 @@ internal class Ax25Session(
         val now = clock()
         if (now < deadline) return
         if (tries >= 4) { reset("Keine Antwort der Gegenstation"); return }
-        if (transmit(frame)) { tries++; deadline = now + 8000 }
+        if (transmit(frame)) {
+            tries++; deadline = now + 8000
+            if (!connected) signal("SABM: an TNC übergeben · warte auf UA von $peer ($tries/4)")
+        }
         else if (now - deadline > 20000) reset("TNC belegt oder nicht sendebereit")
     }
 }

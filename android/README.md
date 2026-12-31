@@ -1,6 +1,6 @@
 # RadioDeck Mobile — VERO field-test branch
 
-Version 0.1.0-alpha.6 is an experimental **real-hardware** build based on the
+Version 0.1.0-alpha.7 is an experimental **real-hardware** build based on the
 published Android alpha.1 source. The separate unpublished desktop alpha.2 is
 not merged here. No simulated responses are shown by the app.
 
@@ -15,6 +15,11 @@ not merged here. No simulated responses are shown by the app.
   RX/TX status. Unsupported measurements stay blank. The channel value is not
   asserted to be live VFO frequency.
 - The RX meter shows the radio's raw 0–15 RSSI, not calibrated S-units.
+- Tap the displayed frequency to tune simplex FM (144–146 or 430–440 MHz).
+  Only the radio's hidden keypad VFO slot is modified; regular memories are kept.
+  The requested RX/TX frequency and VFO selection are read back before a new link
+  can be started. An unconfirmed tune is not treated as a successful tune.
+- TX fragments explicitly address the confirmed channel, including keypad VFO slots.
 - RX monitoring parses direct AX.25 UI frames without starting an outbound session.
 - Enter your licensed callsign under Setup and check the radio is on a suitable
   amateur packet channel before selecting Verbinden or Senden.
@@ -30,7 +35,7 @@ not merged here. No simulated responses are shown by the app.
 The first driver handles direct modulo-8 AX.25 sessions with a window of one,
 bounded retransmissions and simple RR/RNR/REJ handling. Hardware
 interoperability, digipeater routing, extended mode, full BBS/mailbox protocol
-and VFO control remain unverified or unimplemented. Local drafts remain local.
+and VFO control remain experimental or unimplemented. Local drafts remain local.
 This alpha is not for emergency reliance. No RF hardware test is claimed.
 Do not install over a differently signed APK without considering app data.
 
