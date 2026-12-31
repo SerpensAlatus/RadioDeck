@@ -1,16 +1,16 @@
 # RadioDeck Mobile — VERO field-test branch
 
-Version 0.1.0-alpha.3 is an experimental **real-hardware** build based on the
+Version 0.1.0-alpha.4 is an experimental **real-hardware** build based on the
 published Android alpha.1 source. The separate unpublished desktop alpha.2 is
 not merged here. No simulated responses are shown by the app.
 
 ## Hardware prerequisites and test
 
-- VR-N76 or VR-N7500 with the VERO/Benshi GATT command service. Other radios
+- VR-N76 or VR-N7500 with the VERO/Benshi command service (Classic SPP/GAIA, or BLE GATT). Other radios
   are not accepted as confirmed hardware. Device discovery alone is not a link.
 - Close other radio control apps before connecting. Pair with the Android device
   if required; grant Nearby Devices permissions.
-- Open Geräte, scan, select the radio, and wait for confirmation of GET_DEV_INFO.
+- Open Geräte, scan, select the paired radio, and try VERO Classic verbinden first. BLE is a separate alternative. Wait for confirmation of GET_DEV_INFO.
 - Check stored-channel RX frequency, raw RSSI (0–15), battery percentage, and
   RX/TX status. Unsupported measurements stay blank. The channel value is not
   asserted to be live VFO frequency.

@@ -101,7 +101,7 @@ private fun RadioDeck(discovery: BluetoothDiscovery, model: MobileModel = viewMo
                 Column(Modifier.weight(1f)) {
                     Text("RadioDeck", color = mint, fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.headlineMedium)
-                    Text(model.callsign + "  ·  Mobile 0.1.0 α", color = quiet,
+                    Text(model.callsign + "  ·  Mobile 0.1.0 α4", color = quiet,
                         style = MaterialTheme.typography.labelMedium)
                 }
                 Surface(color = panel, shape = MaterialTheme.shapes.small) {
@@ -263,6 +263,12 @@ private fun MailPage(model: MobileModel) {
 @Composable
 private fun DevicesPage(discovery: BluetoothDiscovery, model: MobileModel, onScan: () -> Unit) {
     val radio = model.radio
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var showOther by rememberSaveable { mutableStateOf(false) }
+    val candidates = discovery.devices.filter {
+        val n = it.name.uppercase(Locale.ROOT).replace("-", "").replace(" ", "")
+        showOther || n.contains("VRN76") || n.contains("VRN7500")
+    }.sortedByDescending { it.bonded }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Funkgeräte", style = MaterialTheme.typography.titleLarge) }
         item { Text(radio.state, color = if (radio.ready) mint else quiet) }
@@ -275,19 +281,30 @@ private fun DevicesPage(discovery: BluetoothDiscovery, model: MobileModel, onSca
                 modifier = Modifier.fillMaxWidth()) { Text(if (discovery.scanning) "Suche stoppen" else "Bluetooth-Geräte suchen") }
             Text(discovery.status, color = quiet, style = MaterialTheme.typography.bodySmall)
         }
-        items(discovery.devices, key = { it.address }) { device ->
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = showOther, onCheckedChange = { showOther = it })
+                Text("Andere Bluetooth-Geräte anzeigen", color = quiet)
+            }
+        }
+        if (candidates.isEmpty()) item { Text("Keine VERO-Funkgeräte gefunden. N76 zuerst koppeln und suchen.", color = quiet) }
+        items(candidates, key = { it.address }) { device ->
             Card(colors = CardDefaults.cardColors(containerColor = panel)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     Text(device.name, fontWeight = FontWeight.Medium)
                     Text(device.address, color = quiet, fontFamily = FontFamily.Monospace)
                     Text(if (device.bonded) "Gekoppelt" else "BLE erkannt", color = quiet)
-                    Button(onClick = { discovery.stop(); radio.connect(device.address) },
+                    Button(onClick = { selected = device.address; discovery.stop(); radio.connect(device.address, true) },
+                        enabled = device.bonded && discovery.hasPermissions() && !radio.ready && !radio.connecting,
+                        modifier = Modifier.fillMaxWidth()) { Text("VERO Classic verbinden") }
+                    OutlinedButton(onClick = { selected = device.address; discovery.stop(); radio.connect(device.address, false) },
                         enabled = discovery.hasPermissions() && !radio.ready && !radio.connecting,
-                        modifier = Modifier.fillMaxWidth()) { Text("VERO verbinden") }
+                        modifier = Modifier.fillMaxWidth()) { Text("Alternativ: BLE") }
+                    if (selected == device.address) Text(radio.state, color = if (radio.ready) mint else amber)
                 }
             }
         }
-        item { Text("VR-N76 / VR-N7500 · experimenteller BLE-Treiber. Vorher andere Funk-Apps trennen.", color = quiet) }
+        item { Text("VR-N76 / VR-N7500 · experimenteller Classic-/BLE-Treiber. Vorher andere Funk-Apps trennen.", color = quiet) }
     }
 }
 
@@ -316,7 +333,7 @@ private fun SettingsPage(model: MobileModel) {
         Text("Betriebsmodus", fontWeight = FontWeight.Medium)
         Text("Experimenteller VERO-Funkbetrieb. TX muss bewusst aktiviert werden. Keine automatische Position oder Internetverbindung.", color = quiet)
         HorizontalDivider()
-        Text("RadioDeck Mobile 0.1.0-alpha.3", fontWeight = FontWeight.Medium)
+        Text("RadioDeck Mobile 0.1.0-alpha.4", fontWeight = FontWeight.Medium)
         Text("Experimentelle Software ohne Gewährleistung. Quellcode: github.com/SerpensAlatus/RadioDeck", color = quiet)
         OutlinedButton(onClick = { showLicense = true }) { Text("GPLv2-Lizenz") }
     }

@@ -53,6 +53,7 @@ internal class VeroBluetooth(
         private set
     private val handler = Handler(Looper.getMainLooper())
     private var gatt: BluetoothGatt? = null
+    private var classic: ClassicVeroLink? = null
     private var writer: BluetoothGattCharacteristic? = null
     private var mtu = 23
     private var waiting: Request? = null
@@ -69,7 +70,7 @@ internal class VeroBluetooth(
         onRx, onAck)
     private val tick = object : Runnable {
         override fun run() {
-            if (gatt == null) return
+            if (gatt == null && classic == null) return
             val now = SystemClock.elapsedRealtime()
             if (deadline != 0L && now >= deadline) {
                 val request = waiting
@@ -108,13 +109,35 @@ internal class VeroBluetooth(
     fun openPeer(target: String) = (ready && txEnabled && session.open(target)).also { syncSession() }
     fun closePeer() = (ready && txEnabled && session.close()).also { syncSession() }
     fun sendText(text: String) = (ready && txEnabled && session.send(text)).also { syncSession() }
-    fun connect(address: String) {
+    fun connect(address: String, useClassic: Boolean = true) {
         disconnect()
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
         if (adapter == null) { state = "Bluetooth fehlt"; return }
         try {
-            connecting = true; state = "Bluetooth-Verbindung wird aufgebaut …"
-            gatt = adapter.getRemoteDevice(address).connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
+            val device = adapter.getRemoteDevice(address)
+            connecting = true
+            if (useClassic) {
+                if (device.bondState != BluetoothDevice.BOND_BONDED) {
+                    disconnect("Für Classic zuerst das Funkgerät in Android koppeln"); return
+                }
+                runCatching { adapter.cancelDiscovery() }
+                state = "Classic SPP: Verbindung wird aufgebaut …"
+                lateinit var link: ClassicVeroLink
+                link = ClassicVeroLink(device,
+                    { handler.post { if (classic === link) {
+                        state = "Classic SPP: VERO-Protokoll wird geprüft …"
+                        mtu = 247; deadline = 0; enqueue(VeroProtocol.INFO, byteArrayOf(3)); pump()
+                    } } },
+                    { frame -> handler.post { if (classic === link) handle(frame) } },
+                    { error -> handler.post { if (classic === link) disconnect(error) } })
+                classic = link
+                deadline = SystemClock.elapsedRealtime() + 25000
+                link.start()
+                handler.post(tick)
+                return
+            }
+            state = "BLE: Bluetooth-Verbindung wird aufgebaut …"
+            gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
             if (gatt == null) { disconnect("GATT nicht verfügbar"); return }
             deadline = SystemClock.elapsedRealtime() + 15000
             handler.post(tick)
@@ -123,6 +146,7 @@ internal class VeroBluetooth(
     fun disconnect(reason: String = "Kein Funkgerät verbunden") {
         handler.removeCallbacks(tick)
         val old = gatt; gatt = null
+        val oldClassic = classic; classic = null; oldClassic?.close()
         runCatching { old?.disconnect(); old?.close() }
         writer = null; queue.clear(); waiting = null; writing = false; deadline = 0; mtu = 23
         framePending = false; fragments.clear(); ready = false; connecting = false; txEnabled = false
@@ -190,12 +214,32 @@ internal class VeroBluetooth(
         queue.add(Request(op, payload, reply))
     }
     private fun pump() {
-        val g = gatt ?: return
-        val ch = writer ?: return
+        val link = classic
+        val g = gatt
+        val ch = writer
+        if (link == null && (g == null || ch == null)) return
         if (waiting != null || writing || queue.isEmpty()) return
         val request = queue.removeFirst()
         if (request.op == VeroProtocol.SEND && !txEnabled) return
         waiting = request; writing = true; deadline = SystemClock.elapsedRealtime() + 5000
+        if (link != null) {
+            val accepted = link.write(VeroProtocol.command(request.op, request.payload)) { ok ->
+                handler.post {
+                    if (classic === link) {
+                        writing = false
+                        if (!ok) disconnect("RFCOMM Schreibfehler")
+                        else {
+                            if (waiting?.reply == false) { waiting = null; deadline = 0 }
+                            else if (waiting == null) deadline = 0
+                            pump()
+                        }
+                    }
+                }
+            }
+            if (!accepted) disconnect("RFCOMM Schreibvorgang konnte nicht gestartet werden")
+            return
+        }
+        if (g == null || ch == null) return
         @Suppress("DEPRECATION")
         ch.value = VeroProtocol.command(request.op, request.payload)
         ch.writeType = if (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0)
@@ -246,7 +290,7 @@ internal class VeroBluetooth(
                 val id = VeroProtocol.number(payload,1,2)?.toInt()
                 if (id != 1 && id != 2) { disconnect("Unbekannte VERO-Hardware: $id"); return }
                 radioName = if (id == 1) "VR-N7500" else "VR-N76"
-                ready = true; connecting = false; state = "$radioName · Protokoll bestätigt"
+                ready = true; connecting = false; state = "$radioName · " + (if (classic != null) "Classic SPP" else "BLE") + " · Protokoll bestätigt"
                 enqueue(VeroProtocol.SUBSCRIBE, byteArrayOf(1,2,14), false)
                 enqueue(VeroProtocol.STATUS)
                 enqueue(VeroProtocol.BATTERY,byteArrayOf(0,4)); lastBatteryPoll = SystemClock.elapsedRealtime()
