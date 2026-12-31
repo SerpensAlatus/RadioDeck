@@ -1,59 +1,49 @@
-# RadioDeck Mobile — Android
+# RadioDeck Mobile — VERO field-test branch
 
-Native Kotlin / Jetpack Compose companion for RadioDeck, with a fully offline
-demo mode. This is the first development alpha, not yet a radio modem or
-an emergency communications application.
+Version 0.1.0-alpha.3 is an experimental **real-hardware** build based on the
+published Android alpha.1 source. The separate unpublished desktop alpha.2 is
+not merged here. No simulated responses are shown by the app.
 
-## Features in 0.1.0-alpha.1
+## Hardware prerequisites and test
 
-- Dark station cockpit, callsign/SSID profile, separate connection status and
-  text-only terminal. Local demo echo with sender and receive time.
-- Local mailbox drafts stored on the phone; no claimed remote delivery.
-- Bluetooth discovery of bonded and nearby BLE devices, with permission handling.
-  Discovery does **not** connect to or control a radio.
-- Real phone battery reading when available; radio-specific fields remain hidden.
-- A transport interface and capability model for future drivers.
+- VR-N76 or VR-N7500 with the VERO/Benshi GATT command service. Other radios
+  are not accepted as confirmed hardware. Device discovery alone is not a link.
+- Close other radio control apps before connecting. Pair with the Android device
+  if required; grant Nearby Devices permissions.
+- Open Geräte, scan, select the radio, and wait for confirmation of GET_DEV_INFO.
+- Check stored-channel RX frequency, raw RSSI (0–15), battery percentage, and
+  RX/TX status. Unsupported measurements stay blank. The channel value is not
+  asserted to be live VFO frequency.
+- RX monitoring can parse direct AX.25 UI frames without enabling app TX.
+- Enter your licensed callsign under Setup before enabling TX. Enable TX
+  only on a suitable amateur packet channel after checking the radio.
+- Enter a remote callsign under Terminal and choose Verbinden. A session is
+  marked connected only after receiving its UA response. Send up to 127 UTF-8
+  bytes per text message; a line appears as sent after a corresponding remote ACK.
+  UI and information frames carry PID F0. Unconfirmed packets do not appear sent.
+- Turn TX off to abort. Going into the background closes the BLE connection and
+  disarms TX rather than leaving autonomous RF transmissions running.
 
-No internet permission, real RF transmission, GPS location collection, or
-background scanning in this alpha. No shared server, Graywolf or APRS-IS required.
-The simulated target TEST is not a real RF contact.
+The first driver handles direct modulo-8 AX.25 sessions with a window of one,
+bounded retransmissions and simple RR/RNR/REJ handling. Hardware
+interoperability, digipeater routing, extended mode, full BBS/mailbox protocol
+and VFO control remain unverified or unimplemented. Local drafts remain local.
+This alpha is not for emergency reliance. No RF hardware test is claimed.
+Do not install over a differently signed APK without considering app data.
 
-## Run or build
+## Build and tests
 
-Install JDK 17, Android SDK Platform 35 and Gradle 8.9, or open the android
-directory in Android Studio (AGP 8.7.3 / Kotlin 2.0.21).
+JDK 17, Android SDK 35, Gradle 8.9.
+```
+gradle -p android :app:testDebugUnitTest :app:assembleDebug
+```
+GitHub Actions publishes the debug APK on successful build.
+Offline unit tests cover protocol envelopes, reassembly, AX.25 encoding and the
+difference between local send and remote acknowledgment.
 
-From the repository root:
+Wire-format references (independent Kotlin implementation):
+- https://benlink.kylehusmann.com/
+- https://ylianst.github.io/HTCommanderSite/blogs/radio-command-protocol.html
 
-    gradle -p android :app:testDebugUnitTest :app:assembleDebug
-
-The debug APK is written to
-`android/app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions also
-attempts this build and publishes a debug APK artifact when successful.
-Minimum Android: 8.0 (API 26). An APK is signed with a development key and
-must not be treated as a production release.
-
-## Manual smoke test
-
-1. Start the app without Bluetooth granted. Check that the station shows SIMULATION
-   and TX gesperrt. Open Terminal, enter TEST, connect, send text, and verify
-   the local demo reply. Disconnect and verify send is disabled.
-2. Open Mailbox, save a draft, close/reopen the app, open the draft and delete it.
-3. Save a callsign in Setup while disconnected. Reopen app and verify it persists.
-4. Open Geräte, decline permission and verify the app remains usable. Grant it
-   later, scan and check device list. Do not interpret discovery as connection.
-5. Exit the app while scanning; the scan must stop.
-
-## Next milestone: actual connected AX.25
-
-Verify VR-N76 and RT99 device protocol / supported Bluetooth services against
-the manufacturer's specifications and interoperability testing. Add a dedicated
-adapter for confirmed capabilities, then receive-only and explicitly enabled
-transmit testing against the station's PK-232MBX. The device discovery result
-must never be used to guess an unsupported driver or mark a link connected.
-
-Follow-up: remote mailbox, on-demand opt-in location exchange, offline map,
-device telemetry, APRS and other supported transports. Unsupported values
-must remain absent, not fabricated. Keep station status out of the conversation.
-
-The existing Go station remains untouched. Follow the repository GPLv2 license.
+Source remains GPLv2. This branch neither replaces the desktop build nor changes
+the existing Go station.

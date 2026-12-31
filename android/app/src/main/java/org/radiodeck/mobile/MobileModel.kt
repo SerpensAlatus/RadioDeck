@@ -17,13 +17,22 @@ class MobileModel(app: Application) : AndroidViewModel(app) {
     private val preferences = app.getSharedPreferences("radiodeck", 0)
     var callsign by mutableStateOf(preferences.getString("callsign", "N0CALL") ?: "N0CALL")
         private set
-    var peer by mutableStateOf<String?>(null)
-        private set
+    val peer: String? get() = radio.sessionPeer
     var feedback by mutableStateOf("")
         private set
     val terminal = mutableStateListOf<TerminalLine>()
     val drafts = mutableStateListOf<MailDraft>()
-    private val transport = DemoTransport({ callsign })
+    internal val radio = VeroBluetooth(app, { callsign },
+        { from, text -> append(from, text) },
+        { text -> append(callsign, text) })
+    private fun append(from: String, text: String) {
+        terminal.add(TerminalLine(from, text, System.currentTimeMillis()))
+        while (terminal.size > 200) terminal.removeAt(0)
+    }
+    override fun onCleared() {
+        radio.disconnect()
+        super.onCleared()
+    }
     val phoneBattery: Int?
         get() = appBattery()
 
@@ -43,7 +52,7 @@ class MobileModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveCallsign(value: String): Boolean {
-        if (peer != null) { feedback = "Zuerst die Demo-Verbindung trennen."; return false }
+        if (peer != null || radio.txEnabled) { feedback = "Zuerst die AX.25-Verbindung trennen."; return false }
         val call = normalizeCallsign(value)
         if (call == null) { feedback = "Ungültiges Rufzeichen/SSID."; return false }
         callsign = call
@@ -53,27 +62,15 @@ class MobileModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun connect(value: String) {
-        if (!transport.connect(value)) {
-            feedback = "Ungültiges Zielrufzeichen."
-            return
-        }
-        peer = transport.connectedPeer
-        feedback = "Demo-Verbindung aktiv. Kein Funkbetrieb."
-        terminal.clear()
+        feedback = if (radio.openPeer(value)) "" else "Funkgerät, TX-Freigabe und gültige Rufzeichen prüfen."
     }
-
     fun disconnect() {
-        transport.disconnect()
-        peer = null
-        feedback = "Demo-Verbindung getrennt."
+        if (!radio.closePeer()) feedback = "Verbindung ist noch nicht trennbereit. TX-Freigabe ausschalten zum Abbrechen."
     }
-
     fun send(value: String): Boolean {
-        val lines = transport.send(value)
-        if (lines.isEmpty()) return false
-        terminal.addAll(lines)
-        while (terminal.size > 200) terminal.removeAt(0)
-        return true
+        val ok = radio.sendText(value)
+        feedback = if (ok) "" else "Nicht sendebereit oder mehr als 127 UTF-8-Bytes."
+        return ok
     }
 
     fun saveDraft(to: String, subject: String, body: String): Boolean {

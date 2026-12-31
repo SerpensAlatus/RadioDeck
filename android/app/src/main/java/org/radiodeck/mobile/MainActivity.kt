@@ -2,6 +2,7 @@ package org.radiodeck.mobile
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,6 +36,7 @@ private val amber = Color(0xFFF3CB7C)
 
 class MainActivity : ComponentActivity() {
     private lateinit var discovery: BluetoothDiscovery
+    private val model: MobileModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,13 +47,14 @@ class MainActivity : ComponentActivity() {
                 onBackground = Color(0xFFEDF4F7), surface = panel,
                 onSurface = Color(0xFFEDF4F7), onSurfaceVariant = quiet
             )) {
-                RadioDeck(discovery)
+                RadioDeck(discovery, model)
             }
         }
     }
 
     override fun onStop() {
         if (::discovery.isInitialized && discovery.scanning) discovery.stop("Suche beendet.")
+        model.radio.disconnect("App im Hintergrund – Funkverbindung getrennt")
         super.onStop()
     }
 }
@@ -102,7 +105,7 @@ private fun RadioDeck(discovery: BluetoothDiscovery, model: MobileModel = viewMo
                         style = MaterialTheme.typography.labelMedium)
                 }
                 Surface(color = panel, shape = MaterialTheme.shapes.small) {
-                    Text("SIMULATION", color = amber, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    Text(if (model.radio.ready) "VERO LIVE" else "OFFLINE", color = if (model.radio.ready) mint else amber, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
             }
@@ -111,7 +114,7 @@ private fun RadioDeck(discovery: BluetoothDiscovery, model: MobileModel = viewMo
                 when (page) {
                     Page.Terminal -> TerminalPage(model)
                     Page.Mailbox -> MailPage(model)
-                    Page.Devices -> DevicesPage(discovery) {
+                    Page.Devices -> DevicesPage(discovery, model) {
                         if (discovery.hasPermissions()) discovery.start()
                         else permissionRequest.launch(discovery.permissions)
                     }
@@ -124,22 +127,32 @@ private fun RadioDeck(discovery: BluetoothDiscovery, model: MobileModel = viewMo
 
 @Composable
 private fun StatusStrip(model: MobileModel) {
+    val radio = model.radio
+    val status = radio.status
     Card(colors = CardDefaults.cardColors(containerColor = panel)) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Column {
-                Text("STATION", style = MaterialTheme.typography.labelSmall, color = quiet)
-                Text(if (model.peer == null) "● Offline" else "● Demo verbunden",
-                    color = if (model.peer == null) quiet else mint, fontWeight = FontWeight.Medium)
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text("FUNKGERÄT", style = MaterialTheme.typography.labelSmall, color = quiet)
+                    Text(radio.radioName ?: "Offline", color = if (radio.ready) mint else quiet)
+                }
+                Column {
+                    Text("S-METER", style = MaterialTheme.typography.labelSmall, color = quiet)
+                    Text(status?.let { "${it.rssi}/15" } ?: "—", color = mint)
+                }
+                Column {
+                    Text("AKKU", style = MaterialTheme.typography.labelSmall, color = quiet)
+                    Text(radio.battery?.let { "$it %" } ?: "—", color = mint)
+                }
             }
-            Column {
-                Text("FUNK", style = MaterialTheme.typography.labelSmall, color = quiet)
-                Text("TX gesperrt", color = amber)
-            }
-            val battery = model.phoneBattery
-            if (battery != null) Column {
-                Text("HANDY", style = MaterialTheme.typography.labelSmall, color = quiet)
-                Text("$battery %", color = mint)
+            if (status != null) LinearProgressIndicator(progress = { status.rssi / 15f }, modifier = Modifier.fillMaxWidth())
+            Text("Kanal-RX: " + (radio.channelHz?.let { String.format(Locale.ROOT, "%.5f MHz", it / 1e6) } ?: "—") +
+                "  ·  " + (status?.let { if (it.tx) "TX" else if (it.rx) "RX" else "Bereit" } ?: "—"),
+                color = quiet, style = MaterialTheme.typography.bodyMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Switch(checked = radio.txEnabled, onCheckedChange = radio::enableTx,
+                    enabled = radio.ready && model.callsign != "N0CALL")
+                Text(if (radio.txEnabled) "TX freigegeben" else "TX gesperrt", color = if (radio.txEnabled) mint else amber)
             }
         }
     }
@@ -147,7 +160,7 @@ private fun StatusStrip(model: MobileModel) {
 
 @Composable
 private fun TerminalPage(model: MobileModel) {
-    var target by rememberSaveable { mutableStateOf("TEST") }
+    var target by rememberSaveable { mutableStateOf("") }
     var message by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     LaunchedEffect(model.terminal.lastOrNull()) {
@@ -161,11 +174,11 @@ private fun TerminalPage(model: MobileModel) {
             )
             if (model.peer == null) Button(
                 onClick = { model.connect(target) },
-                enabled = normalizeCallsign(target) != null
+                enabled = model.radio.ready && model.radio.txEnabled && normalizeCallsign(target) != null
             ) { Text("Verbinden") }
-            else OutlinedButton(onClick = model::disconnect) { Text("Trennen") }
+            else OutlinedButton(enabled = model.radio.sessionConnected && !model.radio.sessionBusy, onClick = model::disconnect) { Text("Trennen") }
         }
-        Text(if (model.peer == null) "Offline-Demo: Wähle eine Teststation." else "Demo-Link zu " + model.peer,
+        Text(if (!model.radio.ready) "Funkgerät unter Geräte verbinden." else model.radio.sessionState,
             color = quiet, style = MaterialTheme.typography.bodySmall)
         if (model.feedback.isNotBlank()) Text(model.feedback, color = quiet, style = MaterialTheme.typography.labelSmall)
         Card(Modifier.weight(1f).fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF090F14))) {
@@ -186,9 +199,9 @@ private fun TerminalPage(model: MobileModel) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = message, onValueChange = { message = it.take(512) }, label = { Text("Nachricht") },
-                enabled = model.peer != null, maxLines = 3, modifier = Modifier.weight(1f)
+                enabled = model.radio.sessionConnected && !model.radio.sessionBusy, maxLines = 3, modifier = Modifier.weight(1f)
             )
-            Button(enabled = model.peer != null && message.isNotBlank(),
+            Button(enabled = model.radio.sessionConnected && !model.radio.sessionBusy && message.isNotBlank(),
                 onClick = { if (model.send(message)) message = "" }) { Text("Senden") }
         }
         Spacer(Modifier.height(6.dp))
@@ -248,13 +261,17 @@ private fun MailPage(model: MobileModel) {
 }
 
 @Composable
-private fun DevicesPage(discovery: BluetoothDiscovery, onScan: () -> Unit) {
+private fun DevicesPage(discovery: BluetoothDiscovery, model: MobileModel, onScan: () -> Unit) {
+    val radio = model.radio
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Text("Funkgeräte", style = MaterialTheme.typography.titleLarge) }
-        item { Text("Treiber: noch keine Hardware verbunden. Die Suche erkennt gekoppelte Geräte und BLE-Geräte, nicht deren TNC-Funktionen.",
-            color = quiet, style = MaterialTheme.typography.bodySmall) }
+        item { Text(radio.state, color = if (radio.ready) mint else quiet) }
+        if (radio.ready || radio.connecting) item {
+            OutlinedButton(onClick = { radio.disconnect() }, modifier = Modifier.fillMaxWidth()) { Text("Bluetooth trennen") }
+        }
         item {
             Button(onClick = { if (discovery.scanning) discovery.stop("Suche beendet.") else onScan() },
+                enabled = !radio.connecting && !radio.ready,
                 modifier = Modifier.fillMaxWidth()) { Text(if (discovery.scanning) "Suche stoppen" else "Bluetooth-Geräte suchen") }
             Text(discovery.status, color = quiet, style = MaterialTheme.typography.bodySmall)
         }
@@ -263,17 +280,14 @@ private fun DevicesPage(discovery: BluetoothDiscovery, onScan: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
                     Text(device.name, fontWeight = FontWeight.Medium)
                     Text(device.address, color = quiet, fontFamily = FontFamily.Monospace)
-                    Text(if (device.bonded) "Gekoppelt · Kein aktiver TNC" else "BLE erkannt · Kein aktiver TNC",
-                        color = amber, style = MaterialTheme.typography.bodySmall)
+                    Text(if (device.bonded) "Gekoppelt" else "BLE erkannt", color = quiet)
+                    Button(onClick = { discovery.stop(); radio.connect(device.address) },
+                        enabled = discovery.hasPermissions() && !radio.ready && !radio.connecting,
+                        modifier = Modifier.fillMaxWidth()) { Text("VERO verbinden") }
                 }
             }
         }
-        item {
-            HorizontalDivider()
-            Text("Geplante Treiber", fontWeight = FontWeight.Bold)
-            Text("VR-N76 / VR-N7500 · RT99 · KISS-TNC", color = quiet)
-            Text("Protokolle und Funktionen werden vor Freischaltung verifiziert.", style = MaterialTheme.typography.bodySmall, color = quiet)
-        }
+        item { Text("VR-N76 / VR-N7500 · experimenteller BLE-Treiber. Vorher andere Funk-Apps trennen.", color = quiet) }
     }
 }
 
@@ -295,14 +309,14 @@ private fun SettingsPage(model: MobileModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Stationsprofil", style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(call, { call = it.take(10) }, Modifier.fillMaxWidth(),
-            label = { Text("Eigenes Rufzeichen / SSID") }, singleLine = true, enabled = model.peer == null)
-        Button(onClick = { model.saveCallsign(call) }, enabled = model.peer == null && normalizeCallsign(call) != null) { Text("Speichern") }
+            label = { Text("Eigenes Rufzeichen / SSID") }, singleLine = true, enabled = model.peer == null && !model.radio.txEnabled)
+        Button(onClick = { model.saveCallsign(call) }, enabled = model.peer == null && !model.radio.txEnabled && normalizeCallsign(call) != null) { Text("Speichern") }
         if (model.feedback.isNotBlank()) Text(model.feedback, color = quiet)
         HorizontalDivider()
         Text("Betriebsmodus", fontWeight = FontWeight.Medium)
-        Text("Offline-Simulation. Keine Funkübertragung, Standortabfrage oder Internetverbindung.", color = quiet)
+        Text("Experimenteller VERO-Funkbetrieb. TX muss bewusst aktiviert werden. Keine automatische Position oder Internetverbindung.", color = quiet)
         HorizontalDivider()
-        Text("RadioDeck Mobile 0.1.0-alpha.1", fontWeight = FontWeight.Medium)
+        Text("RadioDeck Mobile 0.1.0-alpha.3", fontWeight = FontWeight.Medium)
         Text("Experimentelle Software ohne Gewährleistung. Quellcode: github.com/SerpensAlatus/RadioDeck", color = quiet)
         OutlinedButton(onClick = { showLicense = true }) { Text("GPLv2-Lizenz") }
     }
