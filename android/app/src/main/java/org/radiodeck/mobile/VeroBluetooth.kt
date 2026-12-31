@@ -40,6 +40,11 @@ internal class VeroBluetooth(
     private var retryCount = 0
     private var readySince = 0L
     private var lastStatusPoll = 0L
+    private var lastProtocolRx = 0L
+    private var appVisible by mutableStateOf(true)
+    private var backgroundService = false
+    var lastFailure by mutableStateOf("")
+        private set
     private val reconnectTask = Runnable {
         selectedAddress?.let { beginConnect(it, selectedClassic) }
     }
@@ -75,15 +80,16 @@ internal class VeroBluetooth(
     var txHz by mutableStateOf<Long?>(null)
         private set
     private var frequencyModeActive by mutableStateOf(false)
+    private var directModeConfirmed by mutableStateOf(false)
+    private var directRxReadback: Long? = null
     var frequencyBusy by mutableStateOf(false)
         private set
     var frequencyMessage by mutableStateOf("")
         private set
     private var tuneUnverified by mutableStateOf(false)
-    private data class Tune(val hz: Long, val until: Long, var slot: Int = -1,
-        var settings: ByteArray? = null)
+    private data class Tune(val hz: Long, val until: Long)
     private var tune: Tune? = null
-    private enum class TuneStep { SETTINGS, READ_SLOT, WRITE_SLOT, VERIFY_SLOT, SELECT, VERIFY_SELECTION, STATUS, FINAL_CHANNEL }
+    private enum class TuneStep { DIRECT_SET, DIRECT_GET, DIRECT_STATUS }
     private var nextTuneRead: Runnable? = null
     private var lastSendBlock = ""
     var regularChannelCount by mutableStateOf(0)
@@ -104,8 +110,8 @@ internal class VeroBluetooth(
                 val request = waiting
                 if (request?.tuneStep != null && !writing) {
                     waiting = null; deadline = 0
-                    if (request.tuneStep == TuneStep.WRITE_SLOT) {
-                        tune?.let { enqueueTune(VeroProtocol.CHANNEL, byteArrayOf(it.slot.toByte()), TuneStep.VERIFY_SLOT) }
+                    if (request.tuneStep == TuneStep.DIRECT_SET) {
+                        tune?.let { enqueueTune(VeroProtocol.FREQ_GET, byteArrayOf(), TuneStep.DIRECT_GET) }
                     } else finishTune(false, "Keine Antwort auf VFO-Kommando ${request.op}")
                 } else if (!ready || writing || request?.op == VeroProtocol.SEND) {
                     fail("Bluetooth-Protokoll Timeout (Kommando ${request?.op ?: "Verbindungsaufbau"})"); return
@@ -119,9 +125,13 @@ internal class VeroBluetooth(
                 if (nowTune != null && now >= nowTune.until) finishTune(false, "VFO nicht vollständig bestätigt")
                 val statusAge = now - maxOf(lastStatus, readySince)
                 if (statusAge > 6000) status = null
-                if (statusAge > 15000) { fail("Keine VERO-Statusantwort seit 15 s"); return }
+                // A missing telemetry response alone is not proof of a dead socket.
+                // Keep the link and poll without enabling RF, unless all protocol traffic is silent.
+                if (now - maxOf(lastProtocolRx, readySince) > 40000) {
+                    fail("40 s keine VERO-Protokollantwort"); return
+                }
                 if (now - readySince > 20000 && statusAge < 6000) retryCount = 0
-                if (ownCall() != "N0CALL") session.tick()
+                if (appVisible && ownCall() != "N0CALL") session.tick()
                 syncSession()
                 // Always poll even when notifications arrive; a keepalive is a read, not RF TX.
                 if (now - lastStatusPoll > 1800 && waiting == null && !writing && queue.isEmpty()) {
@@ -140,24 +150,33 @@ internal class VeroBluetooth(
         sessionPeer = session.peer; sessionConnected = session.connected; sessionBusy = session.busy
     }
     val canEditCallsign: Boolean get() = session.peer == null && !session.hasTraffic && !framePending
-    val canTuneFrequency: Boolean get() = ready && !frequencyBusy && sessionPeer == null &&
-        !session.hasTraffic && !framePending && status?.tx == false && !frequencyModeActive
-    val canStartPeer: Boolean get() = ready && !frequencyBusy && !tuneUnverified && !frequencyModeActive
+    val canTuneFrequency: Boolean get() = appVisible && ready && !frequencyBusy && sessionPeer == null &&
+        !session.hasTraffic && !framePending && status?.tx == false
+    val canStartPeer: Boolean get() = appVisible && ready && !frequencyBusy && !tuneUnverified &&
+        (!frequencyModeActive || directModeConfirmed)
     fun openPeer(target: String): Boolean {
         txProgress = ""; lastSendBlock = ""
         return (canStartPeer && !framePending && session.open(target)).also { syncSession() }
     }
+    val canAcceptCurrentFrequency: Boolean get() = appVisible && ready && tuneUnverified &&
+        !frequencyBusy && status != null && channelHz != null && txHz != null &&
+        channelTxDisabled != null && !frequencyModeActive
+    fun acceptCurrentFrequency() {
+        if (!canAcceptCurrentFrequency) return
+        tuneUnverified = false
+        frequencyMessage = "Aktuelle Gerätefrequenz übernommen"
+        record(frequencyMessage)
+    }
     fun tuneFrequency(input: String): Boolean {
         val hz = VeroProtocol.parseSimplexMhz(input) ?: return false
         if (!canTuneFrequency) return false
-        if (regularChannelCount !in 1..252) {
-            frequencyMessage = "VFO-Speicherbereich des Geräts unbekannt"
-            return false
-        }
-        tune = Tune(hz, SystemClock.elapsedRealtime() + 25000)
+        val command = VeroProtocol.directSimplex(hz) ?: return false
+        tune = Tune(hz, SystemClock.elapsedRealtime() + 22000)
         frequencyBusy = true; tuneUnverified = true
-        frequencyMessage = "Frequenz wird eingestellt …"
-        enqueueTune(VeroProtocol.SETTINGS, byteArrayOf(), TuneStep.SETTINGS)
+        directModeConfirmed = false; directRxReadback = null
+        frequencyMessage = "VFO-Sendebefehl wird übergeben …"
+        record("VFO anfordern: ${hz} Hz")
+        enqueueTune(VeroProtocol.FREQ_SET, command, TuneStep.DIRECT_SET)
         pump()
         return true
     }
@@ -173,7 +192,7 @@ internal class VeroBluetooth(
         record(reason)
         if (!ok) {
             enqueue(VeroProtocol.STATUS)
-            if (lastChannel >= 0) enqueue(VeroProtocol.CHANNEL, byteArrayOf(lastChannel.toByte()))
+            if (lastChannel >= 0 && !frequencyModeActive) enqueue(VeroProtocol.CHANNEL, byteArrayOf(lastChannel.toByte()))
             enqueue(VeroProtocol.SETTINGS)
         }
     }
@@ -184,60 +203,36 @@ internal class VeroBluetooth(
             if (tune === transaction) { enqueueTune(op, payload, step); pump() }
         }
         nextTuneRead = r
-        handler.postDelayed(r, 450)
+        handler.postDelayed(r, 700)
     }
     private fun handleTuneReply(request: Request, payload: ByteArray) {
         val t = tune ?: return
         when (request.tuneStep) {
-            TuneStep.SETTINGS -> {
-                val decoded = VeroProtocol.tuningSettings(payload)
-                val slot = decoded?.let { VeroProtocol.keypadSlot(it, regularChannelCount) }
-                if (slot == null) { finishTune(false, "VFO-Slot nicht verfügbar"); return }
-                t.slot = slot; t.settings = payload.copyOf()
-                enqueueTune(VeroProtocol.CHANNEL, byteArrayOf(slot.toByte()), TuneStep.READ_SLOT)
+            TuneStep.DIRECT_SET -> {
+                frequencyMessage = "VERO bestätigt Abstimmkommando · prüfe RX/TX"
+                record("VFO-Kommando (35) bestätigt")
+                retryTuneRead(VeroProtocol.FREQ_GET, byteArrayOf(), TuneStep.DIRECT_GET)
             }
-            TuneStep.READ_SLOT -> {
-                val updated = VeroProtocol.simplexVfoRecord(payload, t.slot, regularChannelCount, t.hz)
-                if (updated == null) { finishTune(false, "VFO-Slot nicht lesbar oder gesperrt"); return }
-                enqueueTune(VeroProtocol.WRITE_CHANNEL, updated, TuneStep.WRITE_SLOT)
-            }
-            TuneStep.WRITE_SLOT -> retryTuneRead(VeroProtocol.CHANNEL, byteArrayOf(t.slot.toByte()), TuneStep.VERIFY_SLOT)
-            TuneStep.VERIFY_SLOT -> {
-                if (!VeroProtocol.readbackMatches(payload, t.slot, t.hz)) {
-                    retryTuneRead(VeroProtocol.CHANNEL, byteArrayOf(t.slot.toByte()), TuneStep.VERIFY_SLOT)
-                    return
-                }
-                val raw = t.settings ?: run { finishTune(false, "VFO-Einstellungen fehlen"); return }
-                val selection = VeroProtocol.selectVfoA(raw, t.slot, regularChannelCount)
-                    ?: run { finishTune(false, "VFO-Auswahl nicht möglich"); return }
-                if (!raw.contentEquals(selection)) {
-                    // This firmware can omit the settings-write ACK. Verify the subsequent read instead.
-                    enqueueTune(VeroProtocol.WRITE_SETTINGS, selection, TuneStep.SELECT, false)
-                }
-                enqueueTune(VeroProtocol.SETTINGS, byteArrayOf(), TuneStep.VERIFY_SELECTION)
-            }
-            TuneStep.VERIFY_SELECTION -> {
-                val decoded = VeroProtocol.tuningSettings(payload)
-                val focus = payload.getOrNull(1)?.let { (VeroProtocol.u(it) shr 4) and 3 }
-                if (decoded?.channelA != t.slot || (focus != 0 && focus != 1)) {
-                    retryTuneRead(VeroProtocol.SETTINGS, byteArrayOf(), TuneStep.VERIFY_SELECTION)
-                } else enqueueTune(VeroProtocol.STATUS, byteArrayOf(), TuneStep.STATUS)
-            }
-            TuneStep.STATUS -> {
-                val actual = VeroProtocol.status(payload)
-                if (actual == null || actual.channel != t.slot || actual.selectedVfo !in 0..1) {
-                    retryTuneRead(VeroProtocol.STATUS, byteArrayOf(), TuneStep.STATUS)
-                } else enqueueTune(VeroProtocol.CHANNEL, byteArrayOf(t.slot.toByte()), TuneStep.FINAL_CHANNEL)
-            }
-            TuneStep.FINAL_CHANNEL -> {
-                if (!VeroProtocol.readbackMatches(payload, t.slot, t.hz) || status?.channel != t.slot) {
-                    retryTuneRead(VeroProtocol.STATUS, byteArrayOf(), TuneStep.STATUS)
+            TuneStep.DIRECT_GET -> {
+                directRxReadback = VeroProtocol.number(payload,0,4)?.and(0x3fffffffL)
+                if (directRxReadback == t.hz && frequencyModeActive && rxHz == t.hz && txHz == t.hz) {
+                    enqueueTune(VeroProtocol.STATUS, byteArrayOf(), TuneStep.DIRECT_STATUS)
                 } else {
-                    finishTune(true, if (channelTxDisabled == true) "VFO bestätigt · Kanal TX-gesperrt"
-                        else "VFO bestätigt · Simplex FM")
+                    frequencyMessage = "VFO-Rücklesung: RX ${directRxReadback ?: "?"} · TX ${txHz ?: "?"}"
+                    retryTuneRead(VeroProtocol.FREQ_GET, byteArrayOf(), TuneStep.DIRECT_GET)
                 }
             }
-            TuneStep.SELECT, null -> Unit
+            TuneStep.DIRECT_STATUS -> {
+                val actual = VeroProtocol.status(payload)
+                if (actual?.channel == 254 && frequencyModeActive && rxHz == t.hz && txHz == t.hz && directRxReadback == t.hz) {
+                    directModeConfirmed = true
+                    finishTune(true, "VFO bestätigt · Simplex FM")
+                } else {
+                    frequencyMessage = "VFO-Kanal wird verifiziert · CH ${actual?.channel ?: "?"}"
+                    retryTuneRead(VeroProtocol.STATUS, byteArrayOf(), TuneStep.DIRECT_STATUS)
+                }
+            }
+            null -> Unit
         }
     }
     fun closePeer() = (ready && session.close()).also { syncSession() }
@@ -261,7 +256,40 @@ internal class VeroBluetooth(
         selectedClassic = useClassic
         previouslyReady = false
         retryCount = 0
+        if (appVisible) {
+            backgroundService = RadioConnectionService.start(context, this)
+            if (!backgroundService) record("Android-Hintergrunddienst nicht verfügbar")
+        }
         beginConnect(address, useClassic)
+    }
+    fun onForeground() {
+        val wasHidden = !appVisible
+        appVisible = true
+        if (wasHidden && ready) {
+            // A sleeping phone can defer its Handler. Recheck telemetry before enabling TX.
+            lastProtocolRx = SystemClock.elapsedRealtime()
+            lastStatusPoll = 0
+            status = null
+            enqueue(VeroProtocol.STATUS)
+            pump()
+        }
+    }
+    fun onBackground() {
+        appVisible = false
+        if (session.peer != null || session.hasTraffic || framePending) {
+            session.reset("AX.25 pausiert · App im Hintergrund")
+            queue.removeAll { it.op == VeroProtocol.SEND }
+            if (waiting?.op != VeroProtocol.SEND) framePending = false
+            syncSession()
+            txProgress = ""
+        }
+        if (tune != null) finishTune(false, "VFO-Abstimmung unterbrochen")
+        if ((ready || connecting) && !backgroundService) disconnect("Hintergrunddienst nicht verfügbar · Bluetooth getrennt")
+    }
+    fun backgroundServiceUnavailable() {
+        backgroundService = false
+        record("Android-Verbindungsdienst beendet oder nicht verfügbar")
+        if (!appVisible) disconnect("Android-Verbindungsdienst beendet")
     }
     private fun beginConnect(address: String, useClassic: Boolean) {
         record("Verbindungsaufbau: " + if (useClassic) "Classic SPP" else "BLE")
@@ -299,6 +327,8 @@ internal class VeroBluetooth(
     }
     fun disconnect(reason: String = "Kein Funkgerät verbunden") {
         if (ready || connecting) record(reason)
+        RadioConnectionService.stop(context, this)
+        backgroundService = false
         handler.removeCallbacks(reconnectTask)
         selectedAddress = null
         previouslyReady = false
@@ -306,9 +336,10 @@ internal class VeroBluetooth(
         clearLink(reason)
     }
     private fun fail(reason: String, retry: Boolean = true) {
+        lastFailure = reason
         record(reason)
         clearLink(reason)
-        if (retry && previouslyReady && selectedAddress != null && retryCount < 5) {
+        if (retry && previouslyReady && selectedAddress != null && retryCount < 5 && (appVisible || backgroundService)) {
             retryCount++
             val delay = (retryCount * 2L).coerceAtMost(10L)
             connecting = true
@@ -317,6 +348,8 @@ internal class VeroBluetooth(
             handler.postDelayed(reconnectTask, delay * 1000)
         } else {
             selectedAddress = null
+            RadioConnectionService.stop(context, this)
+            backgroundService = false
         }
     }
     private fun clearLink(reason: String) {
@@ -326,9 +359,9 @@ internal class VeroBluetooth(
         runCatching { old?.disconnect(); old?.close() }
         writer = null; queue.clear(); waiting = null; writing = false; deadline = 0; mtu = 23
         framePending = false; fragments.clear(); ready = false; connecting = false
-        radioName = null; status = null; battery = null; rxHz = null; channelHz = null; lastStatus = 0; lastStatusPoll = 0; readySince = 0; lastChannel = -1
+        radioName = null; status = null; battery = null; rxHz = null; channelHz = null; lastStatus = 0; lastStatusPoll = 0; lastProtocolRx = 0; readySince = 0; lastChannel = -1
         tuning = null; channelTxDisabled = null; txHz = null; regularChannelCount = 0
-        frequencyModeActive = false
+        frequencyModeActive = false; directModeConfirmed = false; directRxReadback = null
         nextTuneRead?.let { handler.removeCallbacks(it) }; nextTuneRead = null
         tune = null; frequencyBusy = false; tuneUnverified = false; frequencyMessage = ""
         txProgress = ""; lastSendBlock = ""
@@ -404,8 +437,9 @@ internal class VeroBluetooth(
         if (waiting != null || writing || queue.isEmpty()) return
         val request = queue.removeFirst()
         if (request.tuneStep != null && tune == null) { pump(); return }
+        if (request.op == VeroProtocol.SEND && !appVisible) { framePending = false; pump(); return }
         // Never start a tuning write while the radio is currently transmitting.
-        if (request.tuneStep != null && request.op in listOf(VeroProtocol.WRITE_CHANNEL, VeroProtocol.WRITE_SETTINGS)
+        if (request.tuneStep != null && request.op in listOf(VeroProtocol.FREQ_SET, VeroProtocol.WRITE_CHANNEL, VeroProtocol.WRITE_SETTINGS)
             && status?.tx != false) {
             finishTune(false, "Funkgerät gerade nicht abstimmbereit"); return
         }
@@ -446,10 +480,15 @@ internal class VeroBluetooth(
         if (framePending || waiting != null || writing || queue.isNotEmpty()) return false
         if (s.tx || s.rx || s.rssi != 0 || SystemClock.elapsedRealtime() - lastStatus > 6000)
             return blocked("Warte auf freien Funkkanal")
-        val channel = VeroProtocol.transmitChannel(s, tuning)
-            ?: return blocked("Aktiver VFO nicht eindeutig · RX-Kanal ${s.channel}")
-        if (channelTxDisabled == true) return blocked("Funkgerät meldet TX-Sperre auf CH $channel")
-        if (channelTxDisabled == null || txHz == null) return blocked("Warte auf Kanalparameter")
+        val channel = if (frequencyModeActive) {
+            if (directModeConfirmed && s.channel == 254 && rxHz != null && rxHz == txHz) 254
+            else return blocked("Frequenzmodus nicht bestätigt")
+        } else {
+            VeroProtocol.transmitChannel(s, tuning)
+                ?: return blocked("Aktiver VFO nicht eindeutig · RX-Kanal ${s.channel}")
+        }
+        if (!frequencyModeActive && channelTxDisabled == true) return blocked("Funkgerät meldet TX-Sperre auf CH $channel")
+        if (txHz == null || (!frequencyModeActive && channelTxDisabled == null)) return blocked("Warte auf Kanalparameter")
         val limit = (mtu - 3 - 4 - 2).coerceIn(1, 200)
         VeroProtocol.fragments(frame, limit, channel).forEach { enqueue(VeroProtocol.SEND, it) }
         framePending = true
@@ -460,6 +499,7 @@ internal class VeroBluetooth(
     }
     private fun handle(bytes: ByteArray) {
         val m = VeroProtocol.parse(bytes) ?: return
+        lastProtocolRx = SystemClock.elapsedRealtime()
         val data = m.data
         if (data.isEmpty()) return
         if (m.op == VeroProtocol.EVENT) {
@@ -473,18 +513,26 @@ internal class VeroBluetooth(
                 }
                 6 -> { tuning = VeroProtocol.tuningSettings(payload) }
                 12 -> { txProgress = "TNC meldet Daten-TX"; record("TNC-Daten-TX gemeldet") }
-                14 -> { if (payload.size >= 14) {
-                    val wasActive = frequencyModeActive
-                    frequencyModeActive = VeroProtocol.u(payload[13]) != 0
-                    rxHz = if (frequencyModeActive)
-                        VeroProtocol.number(payload,0,4)?.and(0x3fffffffL) else channelHz
-                    if (frequencyModeActive) {
-                        txHz = VeroProtocol.number(payload,4,4)?.and(0x3fffffffL)?.takeIf { it > 0 }
-                    } else if (wasActive) {
-                        txHz = null; channelTxDisabled = null
-                        if (lastChannel >= 0) enqueue(VeroProtocol.CHANNEL, byteArrayOf(lastChannel.toByte()))
+                14 -> {
+                    val mode = VeroProtocol.frequencyMode(payload)
+                    if (mode != null) {
+                        val wasActive = frequencyModeActive
+                        frequencyModeActive = mode.active
+                        if (mode.active) {
+                            if (rxHz != mode.rx || txHz != mode.tx) directModeConfirmed = false
+                            rxHz = mode.rx; txHz = mode.tx
+                            record("VFO-Meldung RX ${mode.rx} / TX ${mode.tx}")
+                        } else {
+                            directModeConfirmed = false
+                            rxHz = channelHz
+                            if (wasActive) {
+                                txHz = null; channelTxDisabled = null
+                                enqueue(VeroProtocol.STATUS)
+                                if (lastChannel >= 0 && lastChannel < 254) enqueue(VeroProtocol.CHANNEL, byteArrayOf(lastChannel.toByte()))
+                            }
+                        }
                     }
-                } }
+                }
             }
             return
         }
@@ -551,9 +599,11 @@ internal class VeroBluetooth(
             txProgress = "Funkgerät meldet TX"; record("HF-TX-Status aktiv")
         }
         if (lastChannel != next.channel) {
-            lastChannel = next.channel; channelHz = null; rxHz = null
-            channelTxDisabled = null; txHz = null
-            enqueue(VeroProtocol.CHANNEL, byteArrayOf(next.channel.toByte()))
+            lastChannel = next.channel; channelHz = null
+            if (!frequencyModeActive) {
+                rxHz = null; channelTxDisabled = null; txHz = null
+                if (next.channel < 254) enqueue(VeroProtocol.CHANNEL, byteArrayOf(next.channel.toByte()))
+            }
             enqueue(VeroProtocol.SETTINGS)
         }
         if (previous != null && previous.selectedVfo != next.selectedVfo) enqueue(VeroProtocol.SETTINGS)
@@ -561,7 +611,7 @@ internal class VeroBluetooth(
     private fun incoming(payload: ByteArray) {
         val bytes = fragments.accept(payload) ?: return
         val frame = Ax25.decode(bytes) ?: return
-        if (ownCall() != "N0CALL") session.receive(frame)
+        if (appVisible && ownCall() != "N0CALL") session.receive(frame)
         // Independently show monitored UI frames without pretending a session exists.
         if (frame.control and 0xef == 3 && frame.info.isNotEmpty())
             onRx(frame.from, "[UI an ${frame.to}] " + frame.info.toString(Charsets.UTF_8))

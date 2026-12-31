@@ -21,6 +21,22 @@ class VeroProtocolTest {
         assertNull(VeroProtocol.radioModel(260))
         assertNull(VeroProtocol.radioModel(null))
     }
+    @Test fun directFrequencyCommandUsesSameRxTxAndNoSatelliteFlags() {
+        val hz = 144950000L
+        val command = VeroProtocol.directSimplex(hz)!!
+        assertEquals(16, command.size)
+        assertEquals(hz, VeroProtocol.number(command,0,4)!!)
+        assertEquals(hz, VeroProtocol.number(command,4,4)!!)
+        assertTrue((8..13).all { VeroProtocol.u(command[it]) == 0 })
+        assertEquals(25000L, VeroProtocol.number(command,14,2)!!)
+        val normalMode = command.copyOfRange(0,14)
+        normalMode[13] = 0x40
+        val mode = VeroProtocol.frequencyMode(normalMode)!!
+        assertTrue(mode.active)
+        assertEquals(hz, mode.rx!!)
+        assertEquals(hz, mode.tx!!)
+        assertNull(VeroProtocol.directSimplex(156800000L))
+    }
     @Test fun simplexFrequencyParsingAndPreservingHiddenVfo() {
         assertEquals(144950000L, VeroProtocol.parseSimplexMhz("144,950")!!)
         assertEquals(433500000L, VeroProtocol.parseSimplexMhz("433.500")!!)

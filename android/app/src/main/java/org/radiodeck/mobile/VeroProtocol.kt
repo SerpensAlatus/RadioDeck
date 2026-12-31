@@ -15,6 +15,8 @@ internal object VeroProtocol {
     const val CHANNEL = 13
     const val STATUS = 20
     const val SEND = 31
+    const val FREQ_SET = 35
+    const val FREQ_GET = 36
     const val RX = 57
     fun u(b: Byte) = b.toInt() and 255
     fun command(op: Int, payload: ByteArray = byteArrayOf()) =
@@ -54,6 +56,21 @@ internal object VeroProtocol {
         val hz = input.trim().replace(',', '.').toBigDecimal().movePointRight(6).longValueExact()
         hz.takeIf { it in 144000000L..145999999L || it in 430000000L..439999999L }
     }.getOrNull()
+    fun directSimplex(hz: Long): ByteArray? {
+        if (hz !in 144000000L..145999999L && hz !in 430000000L..439999999L) return null
+        val b = ByteArray(16)
+        for (off in listOf(0, 4)) repeat(4) { i -> b[off+i] = (hz shr ((3-i)*8)).toByte() }
+        // FM, simplex, no subaudio, ordinary frequency mode (not satellite tracking).
+        b[14] = 0x61; b[15] = 0xa8.toByte()
+        return b
+    }
+    data class FrequencyMode(val active: Boolean, val rx: Long?, val tx: Long?)
+    fun frequencyMode(data: ByteArray): FrequencyMode? {
+        if (data.size < 14) return null
+        return FrequencyMode(u(data[13]) != 0,
+            number(data, 0, 4)?.and(0x3fffffffL)?.takeIf { it > 0 },
+            number(data, 4, 4)?.and(0x3fffffffL)?.takeIf { it > 0 })
+    }
     fun keypadSlot(settings: TuningSettings, channelCount: Int): Int? {
         if (channelCount !in 1..252) return null
         return if (settings.channelA in channelCount..253) settings.channelA else 252

@@ -59,9 +59,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.radio.onForeground()
+    }
     override fun onStop() {
         if (::discovery.isInitialized && discovery.scanning) discovery.stop("Suche beendet.")
-        model.radio.disconnect("App im Hintergrund – Funkverbindung getrennt")
+        if (!isChangingConfigurations) model.radio.onBackground()
         super.onStop()
     }
 }
@@ -114,11 +118,11 @@ private fun RadioDeck(discovery: BluetoothDiscovery, model: MobileModel = viewMo
                 Column(Modifier.weight(1f)) {
                     Text("RadioDeck", color = mint, fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.headlineMedium)
-                    Text(model.callsign + "  ·  Mobile 0.1.0 α7", color = quiet,
+                    Text(model.callsign + "  ·  Mobile 0.1.0 α8", color = quiet,
                         style = MaterialTheme.typography.labelMedium)
                 }
                 Surface(color = panel, shape = MaterialTheme.shapes.small) {
-                    Text(if (model.radio.ready) "VERO LIVE" else if (model.radio.connecting) "VERBINDE" else "OFFLINE", color = if (model.radio.ready) mint else amber, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    Text(if (model.radio.ready && model.radio.status != null) "VERO LIVE" else if (model.radio.ready) "STATUS?" else if (model.radio.connecting) "VERBINDE" else "OFFLINE", color = if (model.radio.ready) mint else amber, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                 }
             }
@@ -225,7 +229,7 @@ private fun StatusStrip(model: MobileModel) {
                 if (radio.canTuneFrequency) Text("✎", color = mint, fontSize = 22.sp, modifier = Modifier.padding(bottom = 3.dp))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (isVfo) "VFO RX" else "KANAL RX" + (status?.let { " · CH ${it.channel}" } ?: ""),
+                Text((if (isVfo) "VFO RX" else "KANAL RX") + (status?.let { " · CH ${it.channel}" } ?: ""),
                     color = mutedLcd, style = MaterialTheme.typography.labelSmall)
                 Text("S-METER", color = mutedLcd, style = MaterialTheme.typography.labelSmall)
             }
@@ -236,6 +240,11 @@ private fun StatusStrip(model: MobileModel) {
             }
             if (radio.frequencyMessage.isNotBlank()) Text(radio.frequencyMessage, color = if (radio.frequencyBusy) quiet else mint,
                 style = MaterialTheme.typography.labelSmall)
+            if (radio.canAcceptCurrentFrequency) TextButton(onClick = radio::acceptCurrentFrequency) {
+                Text("Aktuelle Frequenz übernehmen")
+            }
+            if (!radio.ready && radio.lastFailure.isNotBlank())
+                Text(radio.lastFailure, color = amber, style = MaterialTheme.typography.labelSmall)
             SignalMeter(status?.rssi)
         }
     }
@@ -445,7 +454,7 @@ private fun SettingsPage(model: MobileModel) {
         Text("Betriebsmodus", fontWeight = FontWeight.Medium)
         Text("Experimenteller VERO-Funkbetrieb. Verbinden und Senden starten Funkverkehr. Bluetooth-Neuverbindungen starten keinen AX.25-Link. Keine automatische Position oder Internetverbindung.", color = quiet)
         HorizontalDivider()
-        Text("RadioDeck Mobile 0.1.0-alpha.7", fontWeight = FontWeight.Medium)
+        Text("RadioDeck Mobile 0.1.0-alpha.8", fontWeight = FontWeight.Medium)
         Text("Experimentelle Software ohne Gewährleistung. Quellcode: github.com/SerpensAlatus/RadioDeck", color = quiet)
         OutlinedButton(onClick = { showLicense = true }) { Text("GPLv2-Lizenz") }
     }
